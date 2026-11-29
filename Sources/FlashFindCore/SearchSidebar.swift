@@ -135,4 +135,34 @@ public enum SearchEmptyHint {
         }
         return "“\(locationTitle)”里没有匹配的文件。试试更短的关键词，或换回“全部位置”"
     }
+
+    /// 空状态里可以**直接点**的下一步。
+    ///
+    /// 为什么不是一句话提示就够：零结果是流失最快的一屏，用户此时只有两个选择
+    /// ——改关键词，或者放弃。把「撤掉限定」做成按钮，等于告诉他「不是没有，
+    /// 是你把范围收窄了」。
+    ///
+    /// ★ 只列**此刻真的能点**的动作：没有类型限定时不出现「不限类型」。
+    ///   摆一个点了没反应的按钮，比不摆更让人怀疑软件坏了。
+    public enum Action: String, CaseIterable, Sendable, Identifiable {
+        case clearFileType
+        case widenLocation
+
+        public var id: String { rawValue }
+
+        public var title: String {
+            switch self {
+            case .clearFileType: return "不限文件类型"
+            case .widenLocation: return "换回全部位置"
+            }
+        }
+    }
+
+    /// 当前该显示哪几个动作（顺序固定：先撤类型、再撤位置）。
+    public static func actions(hasFileType: Bool, hasLocation: Bool) -> [Action] {
+        var actions: [Action] = []
+        if hasFileType { actions.append(.clearFileType) }
+        if hasLocation { actions.append(.widenLocation) }
+        return actions
+    }
 }

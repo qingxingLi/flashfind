@@ -722,7 +722,7 @@ Future<void> main(List<String> args) async {
     }
     target = _Target('真机', baseUrl, account, secret, strict: false);
   } else {
-    const u = 'nasuser', p = 'local-dav-only';
+    const u = 'flashfind', p = 'local-dav-only';
     final started = await _startDavServer(user: u, pass: p);
     server = started.$1;
     requestLog = started.$3;

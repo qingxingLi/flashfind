@@ -108,7 +108,7 @@ final class NASResultOpeningTests: XCTestCase {
                    preferredSMBUser: "admin1")
     }
 
-    private func smb(_ host: String = "10.20.30.96", _ share: String = "李青宇",
+    private func smb(_ host: String = "192.168.0.96", _ share: String = "李青宇",
                      user: String = "admin1", at root: URL) throws -> SMBMountCandidate {
         try XCTUnwrap(SMBMountCandidate.parse(origin: "//\(user)@\(host)/\(share)", mountPath: root.path))
     }
@@ -127,7 +127,7 @@ final class NASResultOpeningTests: XCTestCase {
     /// 用户看到的是飞牛登录页，而文件就在 `/Volumes/共享文档` 下可读。
     func testFnOSOpensTheOnlyMountWithThatShareWhenTheAccountIsUnknown() throws {
         let mountRoot = try fnosRoot()
-        let mounted = try smb("10.60.70.2", "李青宇", user: "nasuser", at: mountRoot)
+        let mounted = try smb("192.168.31.2", "李青宇", user: "liqingxing", at: mountRoot)
         var locator = fnosLocator()
         locator = NASLocator(sourceID: "fnos", host: locator.host, shares: locator.shares,
                              scopePrefixes: locator.scopePrefixes, preferredSMBUser: nil)
@@ -139,7 +139,7 @@ final class NASResultOpeningTests: XCTestCase {
 
     func testFnOSDoesNotGuessWhenTheShareDiffers() throws {
         let mountRoot = try fnosRoot()
-        let otherShare = try smb("10.20.30.96", "部门文档", at: mountRoot.appendingPathComponent("文档"))
+        let otherShare = try smb("192.168.0.96", "质量部", at: mountRoot.appendingPathComponent("文档"))
         let target = try NASResultOpening.target(for: try fnosRow(), vendor: .fnos, origin: origin,
                                                  locator: fnosLocator(), smbMounts: [otherShare], webDAVMounts: [])
         XCTAssertEqual(target, try fnosRow().openTarget, "共享名对不上时不许猜，仍回网页出口")
@@ -148,8 +148,8 @@ final class NASResultOpeningTests: XCTestCase {
     /// 两台设备都挂着同名共享 ⇒ 一条都不认（猜错就是另一台设备上的同名文件）。
     func testFnOSRefusesTwoHostsWithTheSameShareName() throws {
         let mountRoot = try fnosRoot()
-        let a = try smb("10.60.70.2", "李青宇", user: "nasuser", at: mountRoot)
-        let b = try smb("10.60.70.9", "李青宇", user: "nasuser", at: mountRoot)
+        let a = try smb("192.168.31.2", "李青宇", user: "liqingxing", at: mountRoot)
+        let b = try smb("192.168.31.9", "李青宇", user: "liqingxing", at: mountRoot)
         let target = try NASResultOpening.target(for: try fnosRow(), vendor: .fnos, origin: origin,
                                                  locator: fnosLocator(), smbMounts: [a, b], webDAVMounts: [])
         XCTAssertEqual(target, try fnosRow().openTarget)
@@ -163,13 +163,13 @@ final class NASResultOpeningTests: XCTestCase {
     /// `openTarget` 只能是网页，双击开飞牛登录页；而文件就在 `/Volumes/共享文档` 里。
     /// 这条用例锁住第二条路：设备不给共享名，就用「本机挂的共享名」认。
     private func mountedShareFixture(_ share: String = "共享文档",
-                                     host: String = "10.60.70.2") throws -> (root: URL, mount: SMBMountCandidate) {
+                                     host: String = "192.168.31.2") throws -> (root: URL, mount: SMBMountCandidate) {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         try Data().write(to: url.appendingPathComponent("报告.pdf"))
         addTeardownBlock { try? FileManager.default.removeItem(at: url) }
         let candidate = try XCTUnwrap(
-            SMBMountCandidate.parse(origin: "//nasuser@\(host)/\(share)", mountPath: url.path))
+            SMBMountCandidate.parse(origin: "//liqingxing@\(host)/\(share)", mountPath: url.path))
         return (url, candidate)
     }
 
@@ -195,8 +195,8 @@ final class NASResultOpeningTests: XCTestCase {
 
     /// 同名共享挂在两台主机上 ⇒ 分不清，宁可不打开。
     func testFnOSSegmentFallbackRefusesTwoMountsWithTheSameName() throws {
-        let a = try mountedShareFixture(host: "10.60.70.2")
-        let b = try mountedShareFixture(host: "10.60.70.9")
+        let a = try mountedShareFixture(host: "192.168.31.2")
+        let b = try mountedShareFixture(host: "192.168.31.9")
         let target = try NASResultOpening.target(
             for: try fnosWebRow(), vendor: .fnos, origin: origin, locator: fnosLocator(),
             smbMounts: [a.mount, b.mount], webDAVMounts: [])
@@ -257,8 +257,8 @@ final class NASResultOpeningTests: XCTestCase {
     /// ★★ 来源填**域名**、Finder 里用**局域网 IP** 挂着同一个共享 ⇒ 必须走 SMB。
     ///
     /// 2026-10-29 真机报障：「群晖登陆域名还是打不开本地的 smb 连接」。
-    /// 用户来源地址是 `nas.example.com`，访达里挂的是
-    /// `smb://admin1@10.20.30.96/李青宇`，主机名永远不相等 ⇒ 旧实现判成「没挂载」，
+    /// 用户来源地址是 `oec.qingxing.icu`，访达里挂的是
+    /// `smb://admin1@192.168.0.96/李青宇`，主机名永远不相等 ⇒ 旧实现判成「没挂载」，
     /// 双击开浏览器。能对上号的旁证只有「谁在登录这个共享」（SMB 账号 = NAS 账号），
     /// 所以认亲规则是「共享名 + 登录账号」，且必须只落在一台主机上。
     func testDomainSourceFindsMountBySameAccountOnAnotherHost() throws {
@@ -300,7 +300,7 @@ final class NASResultOpeningTests: XCTestCase {
     /// 旧判据第二档要求「共享名 + 账号相同」，把「没写账号」当成「账号不同」⇒ 空
     /// ⇒ 双击打开 File Station 网页。用户原话：「默认打开了网页 没有通过 SMB 打开文件」。
     func testSynologyDomainSourceOpensAmountWithoutAUserSegment() throws {
-        let share = "公司共享文档"
+        let share = "天一集团共享文件夹"
         let mountParent = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let mountRoot = mountParent.appendingPathComponent(share)
         try FileManager.default.createDirectory(at: mountRoot, withIntermediateDirectories: true)
@@ -309,7 +309,7 @@ final class NASResultOpeningTests: XCTestCase {
         try Data().write(to: mountRoot.appendingPathComponent(file))
 
         let encoded = try XCTUnwrap(share.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed))
-        let mount = try XCTUnwrap(SMBMountCandidate.parse(origin: "//10.20.30.88/" + encoded,
+        let mount = try XCTUnwrap(SMBMountCandidate.parse(origin: "//192.168.0.88/" + encoded,
                                                           mountPath: mountRoot.path))
         XCTAssertNil(mount.username, "前提：这条挂载的 origin 里没有 user 段（macOS 把凭据放在钥匙串）")
 
@@ -317,10 +317,10 @@ final class NASResultOpeningTests: XCTestCase {
                                   sourceID: "source", sourceName: "公司NAS", kind: "file",
                                   size: nil, localURL: nil)
         var smb = URLComponents()
-        smb.scheme = "smb"; smb.host = "10.20.30.88"; smb.path = "/\(share)/\(file)"
+        smb.scheme = "smb"; smb.host = "192.168.0.88"; smb.path = "/\(share)/\(file)"
         result.openTarget = .smbLocation(try XCTUnwrap(smb.url))
 
-        let domainLocator = NASLocator(sourceID: "source", host: "nas.example.net",
+        let domainLocator = NASLocator(sourceID: "source", host: "tianyihuaxialu.synology.me",
                                        shares: [share], scopePrefixes: ["/\(share)/"],
                                        preferredSMBUser: "李青宇")
         guard case .mountedFile(let url) = try NASResultOpening.target(
@@ -432,8 +432,8 @@ final class NASResultOpeningTests: XCTestCase {
         }
         // ★ 2026-11-03 收窄（原为「主机不符就不得当成挂载」）：主机不符**且挂载明确
         //   写着别的账号**时仍然不认。而「主机不符 + 挂载表里没有账号段」现在会按
-        //   唯一共享名认 —— 真机就是这样：来源 `nas.example.net`，
-        //   本机挂 `//10.20.30.88/公司共享文档`，mount 表里没有 user 段。
+        //   唯一共享名认 —— 真机就是这样：来源 `tianyihuaxialu.synology.me`，
+        //   本机挂 `//192.168.0.88/天一集团共享文件夹`，mount 表里没有 user 段。
         //   安全边界改由「唯一性 + 相反账号证据 + 文件存在」三条一起守：
         //   `SMBMountCandidateTests.testOpenCandidates*` 与
         //   `testSynologyDomainSourceOpensAmountWithoutAUserSegment`。

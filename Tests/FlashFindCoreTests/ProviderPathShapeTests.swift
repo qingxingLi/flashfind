@@ -115,7 +115,7 @@ final class ProviderPathShapeTests: XCTestCase {
         let nested = root.appendingPathComponent("资料", isDirectory: true)
         try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        let file = nested.appendingPathComponent("年度汇总报告.xlsx")
+        let file = nested.appendingPathComponent("2026年度质量报告.xlsx")
         XCTAssertTrue(FileManager.default.createFile(atPath: file.path, contents: Data("x".utf8)))
 
         let report = try LocalFolderSearch.search("报告", folders: [root])
@@ -126,7 +126,7 @@ final class ProviderPathShapeTests: XCTestCase {
         // 收敛之后才是 MCP 能用的东西：不再以 `/` 开头，且能生成 file_id。
         let canonical = try RelativePath.canonical(hit.relativePath)
         XCTAssertFalse(canonical.hasPrefix("/"))
-        XCTAssertTrue(canonical.hasSuffix("资料/年度汇总报告.xlsx"), canonical)
+        XCTAssertTrue(canonical.hasSuffix("资料/2026年度质量报告.xlsx"), canonical)
         XCTAssertNoThrow(try FileID.make(sourceID: "local_mac", canonicalRelativePath: canonical))
     }
 

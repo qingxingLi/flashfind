@@ -164,7 +164,7 @@ final class ProviderTerminalContractTests: XCTestCase {
 
     private func nasConfig() -> NASSourceConfig {
         NASSourceConfig(id: "nas-contract", name: "契约来源", vendor: .synology,
-                        host: "192.168.1.96", port: 5001, username: "nasuser", scope: "/示例共享")
+                        host: "192.168.1.96", port: 5001, username: "flashfind", scope: "/示例共享")
     }
 
     /// 在飞时被取消：必须补发恰好一个 `.cancelled`，并且取消之后 `search` 返回时

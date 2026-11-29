@@ -77,6 +77,9 @@ public enum LocalFolderSearch {
         var results: [SearchResult] = [], warnings: [String] = [], visited = 0, identities = Set<String>()
         let keys: [URLResourceKey] = [.isDirectoryKey, .isSymbolicLinkKey, .isRegularFileKey, .fileSizeKey,
                                       .volumeIsLocalKey, .volumeURLKey, .contentModificationDateKey]
+        // 逐条遍历时反复用到的东西先算一次：这两行原来在循环体内，
+        // 3 万条上限下就是 3 万次 `Set` 分配与 3 万次字符串拼接。
+        let keySet = Set(keys)
         // ★ 一次遍历用同一个 `now`：否则同一批结果的时间新近度会随着
         //   扫描进度缓慢漂移，排序里出现「早扫到的略占便宜」这种莫名现象。
         let now = Date()
@@ -84,10 +87,12 @@ public enum LocalFolderSearch {
             try Task.checkCancellation()
             let root = chosen.standardizedFileURL
             guard root.isFileURL, root.path != "/" else { throw FlashFindError.message("不能将文件系统根目录用作降级搜索范围，请选择具体文件夹") }
-            let metadata = try root.resourceValues(forKeys: Set(keys))
+            let metadata = try root.resourceValues(forKeys: keySet)
             guard metadata.isDirectory == true, metadata.isSymbolicLink != true else { throw FlashFindError.message("请选择真实文件夹，不使用符号链接作为搜索根") }
             guard metadata.volumeIsLocal == true else { throw FlashFindError.message("已选文件夹搜索仅支持本机卷；已挂载NAS请通过NAS设置导入") }
             let canonicalRoot = root.resolvingSymlinksInPath().standardizedFileURL.path
+            // 同样提到循环外：这两个前缀原来是每条目拼一次。
+            let lexicalPrefix = root.path + "/", canonicalPrefix = canonicalRoot + "/"
             guard canonicalRoot != "/", canonicalRoot != "/System/Volumes/Data",
                   metadata.volume?.resolvingSymlinksInPath().standardizedFileURL.path != canonicalRoot else { throw FlashFindError.message("不能扫描文件系统或整卷根目录，请选择具体文件夹") }
             let rootName = RelativePath.normalized(root.lastPathComponent)
@@ -120,11 +125,11 @@ public enum LocalFolderSearch {
                 }
                 visited += 1
                 do {
-                    let attributes = try value.resourceValues(forKeys: Set(keys))
+                    let attributes = try value.resourceValues(forKeys: keySet)
                     if attributes.isSymbolicLink == true { enumerator.skipDescendants(); continue }
                     // Lexical ancestry plus non-following enumeration protects selected scope.
-                    guard value.standardizedFileURL.path.hasPrefix(root.path + "/"),
-                          value.resolvingSymlinksInPath().standardizedFileURL.path.hasPrefix(canonicalRoot + "/") else {
+                    guard value.standardizedFileURL.path.hasPrefix(lexicalPrefix),
+                          value.resolvingSymlinksInPath().standardizedFileURL.path.hasPrefix(canonicalPrefix) else {
                         enumerator.skipDescendants(); warnings.append("已跳过越界路径"); continue
                     }
                     if attributes.isDirectory == true, attributes.volumeIsLocal != true { enumerator.skipDescendants(); continue }

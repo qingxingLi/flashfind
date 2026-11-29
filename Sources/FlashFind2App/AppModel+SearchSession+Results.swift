@@ -89,8 +89,17 @@ extension AppModel {
         //   `SearchWindowLift` 抬着（结果多、下方放不下），而下一行 `clearSearchSession()`
         //   会立刻把这一轮清掉、搜索框随即回到设定位置——按抬起来的位置当锚点，
         //   钉住的窗口正好落在搜索框**要回去的地方**，被它盖掉半截。
-        let anchor = SearchWindowRegistry.shared.homeFieldFrame?() ?? SearchWindowRegistry.shared.fieldFrame
+        // ★★ 2026-11-30（用户：「演示中钉住的位置不对」）：钉住窗必须出现在**用户正看着的
+        //   那块结果窗**上，而不是"搜索框之后要回去的位置"。
+        //   做法：① 先把此刻的位置认作新的 home（清空这一轮时搜索框就不用挪）；
+        //   ② 锚点用**当前位置**。这样钉住窗正好接替结果窗那块地方，
+        //   聚光灯所指的图钉位置与钉住窗落点也一致。
+        commitFieldPosition?()
+        // 钉住窗的落点 = **结果窗此刻所在的那块地方**（"这一批结果挪到桌面上"）。
+        let resultsFrame = SearchWindowRegistry.shared.resultsFrame
+        let anchor = SearchWindowRegistry.shared.fieldFrame
         guard PinnedResultsWindows.shared.present(snapshot, model: self, near: anchor) else { return }
+        if let resultsFrame { PinnedResultsWindows.shared.placeNewest(at: resultsFrame) }
         clearSearchSession()
         NotificationCenter.default.post(name: .focusFlashFindField, object: nil)
     }
@@ -132,6 +141,18 @@ extension AppModel {
         // 所以行为一致。只选了类型没打关键词时，就只发类型词（看某类型的全部文件）。
         let searchText = tokenBar.searchText(keyword: query)
         if searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { clearResults(); selected = nil; searching = false; return }
+        if tourDemoActive {
+            // 导览：固定演示清单（音乐/视频/图片），绝不碰真实来源。
+            // 关键词不参与过滤（输入什么都有东西可点），类型过滤参与
+            //（那正是「只看某一种文件」要展示的效果）。
+            let family = SearchQueryParser.parse(tokenBar.fileType?.formatWord ?? "").extensions
+            setFixtureResults(TourDemo.results(matching: searchText,
+                                              fileType: family.isEmpty ? nil : TourDemoFileType(extensions: family)))
+            selected = results.first?.id
+            publishCurrent(text, searchScope, revision)
+            searching = false
+            return
+        }
         if AppEnvironment.isPreview {
             setFixtureResults(AppEnvironment.fixtures(for: query))
             selected = results.first?.id

@@ -88,7 +88,12 @@ extension AppModel {
     /// 右键「下载到…」：弹保存框选位置，完成后在访达里显示。
     func downloadToFolder(_ result: SearchResult) { resultActions.downloadToFolder(result) }
     func copyName(_ result: SearchResult) { resultActions.copyName(result) }
-    func open(_ result: SearchResult, reveal: Bool = false) { resultActions.open(result, reveal: reveal) }
+    func open(_ result: SearchResult, reveal: Bool = false) {
+        // 打开成功与否都在这里记：用户已经用行动表示了「这次查询有用」。
+        // 只记当前这一轮（钉住窗里的行来自上一轮，此刻 query 与结果可能已经对不上）。
+        if canUseDisplayedResults { recordSearchHistory() }
+        resultActions.open(result, reveal: reveal)
+    }
 
     // 钉住的窗口用的是**快照**里的行：那一批已经不在 `results` 里了，
     // 所以解析要走 `pinnedResult`（只核来源与权限，不核「还在不在结果里」）。

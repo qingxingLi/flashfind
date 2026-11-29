@@ -33,9 +33,9 @@ final class SearchRootLimitTests: XCTestCase {
         let subject = NASSearchProvider(
             bridge: bridge,
             config: NASSourceConfig(host: "192.0.2.96", port: 5001,
-                                    username: "nasuser", scopes: ["/照片", "/文档"]),
+                                    username: "flashfind", scopes: ["/照片", "/文档"]),
             port: 5001)
-        try await subject.login(account: "nasuser", password: "p")
+        try await subject.login(account: "flashfind", password: "p")
         _ = try await subject.selectScopes(["/照片", "/文档"])
         XCTAssertTrue(subject.ready, "前置：应已就绪")
         return subject

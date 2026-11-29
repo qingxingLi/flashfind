@@ -139,11 +139,11 @@ Future<void> main() async {
     expect(json['detail'] == 'adapter:AuthenticationFailed', 'detail 进了协议 JSON 且是标签');
   }
   {
-    final error = AdapterFailures.pathMissing('WebDAV 路径不存在：/共享目录-子目录/某目录').toCoreError();
+    final error = AdapterFailures.pathMissing('WebDAV 路径不存在：/团队文件-团队文件/某目录').toCoreError();
     expect(!error.toJson().containsKey('reason') || !('${error.detail}').contains('/'),
         '带路径的文案只进 reason，不进 detail（诊断文件不落路径）',
         'detail=${error.detail}');
-    expect((error.reason ?? '').contains('/共享目录-子目录'), 'reason 保留完整原因供界面显示');
+    expect((error.reason ?? '').contains('/团队文件-团队文件'), 'reason 保留完整原因供界面显示');
   }
 
   // ── 2. 线路上真的带上来了吗 ────────────────────────────────────

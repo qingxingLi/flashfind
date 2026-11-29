@@ -34,9 +34,9 @@ final class SearchFormatFilterTests: XCTestCase {
         let subject = NASSearchProvider(
             bridge: bridge,
             config: NASSourceConfig(host: "192.168.1.96", port: 5001,
-                                    username: "nasuser", scopes: ["/共享"]),
+                                    username: "flashfind", scopes: ["/共享"]),
             port: 5001)
-        try await subject.login(account: "nasuser", password: "p")
+        try await subject.login(account: "flashfind", password: "p")
         _ = try await subject.selectScopes(["/共享"])
         XCTAssertTrue(subject.ready, "前置：应已就绪")
         return subject

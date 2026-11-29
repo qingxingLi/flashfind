@@ -230,7 +230,7 @@ Future<void> webdavTests() async {
   // ignore: avoid_print
   print('\n[B] WebDAV 适配器（本地 fixture 端到端）');
 
-  const user = 'nasuser', pass = 'test-only';
+  const user = 'flashfind', pass = 'test-only';
   final expectedBasic = 'Basic ${base64Encode(utf8.encode('$user:$pass'))}';
   var sawBasicAuth = false;
 

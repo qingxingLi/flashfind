@@ -153,10 +153,12 @@ struct PinnedResultsView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding(.vertical, SearchModuleLayout.pinnedListPadding)
         } else {
+            // 同一次渲染共用一个 now，理由同结果模块（避免同屏时间漂移）。
+            let rowNow = Date()
             ScrollView(.vertical) {
                 LazyVStack(spacing: 0) {
                     ForEach(rows) { result in
-                        row(result)
+                        row(result, now: rowNow)
                     }
                 }
                 .padding(.vertical, SearchModuleLayout.pinnedListPadding)
@@ -165,11 +167,12 @@ struct PinnedResultsView: View {
         }
     }
 
-    private func row(_ result: SearchResult) -> some View {
+    private func row(_ result: SearchResult, now: Date) -> some View {
         SearchResultRow(result: result,
                         isSelected: false,
                         style: style,
-                        isHovered: hoveredID == result.id)
+                        isHovered: hoveredID == result.id,
+                        ageText: ResultAgeText.relative(modified: result.modifiedDate, now: now))
             .background {
                 // 玻璃模式下 `SearchResultRow` 自己不画底色（结果模块里由滑动遮罩负责），
                 // 而钉住的窗口里没有遮罩，所以悬停高亮由这里补一层很浅的底。
@@ -291,6 +294,23 @@ final class PinnedResultsWindows {
 
     /// 当前开着几块（预览与核对用）。
     var count: Int { panels.count }
+
+    /// 最上面（最后打开）那块钉住窗的 frame —— 导览要高亮它。
+    var topMostFrame: NSRect? { order.last.flatMap { panels[$0]?.frame } }
+
+    /// 把刚开的那块钉住窗摆到指定位置（尺寸保持它自己的）。
+    ///
+    /// 钉住要的结果是「这一批结果从搜索框下方挪到桌面上」——落点就是**结果窗刚才在的地方**。
+    /// 让 `PinnedWindowPlacement` 从锚点推一次也可以，但推出来的落点会因行数、错开量、
+    /// 屏幕空间而变化；直接用结果窗的 frame 最符合直觉，也不会与搜索框打架
+    /// （2026-11-30 用户：「钉住的位置还是不对」）。
+    func placeNewest(at frame: NSRect) {
+        guard let id = order.last, let panel = panels[id] else { return }
+        var target = frame
+        target.size = panel.frame.size
+        panel.setFrame(target, display: true)
+    }
+
 
     #if DEBUG
     /// 仅预览：把已钉住的窗挪到**搜索框上方**。

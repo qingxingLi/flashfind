@@ -53,7 +53,7 @@ enum ARPTableReader {
         var results: [Entry] = []
         var seen: Set<String> = []
         for line in output.split(separator: "\n") {
-            // 形如：? (192.168.1.96) at 0:2:0:5e:0:0:96 on en0 ifscope [ethernet]
+            // 形如：? (192.168.1.96) at 0:11:32:8c:e5:2f on en0 ifscope [ethernet]
             guard let open = line.firstIndex(of: "("),
                   let close = line[open...].firstIndex(of: ")") else { continue }
             let address = String(line[line.index(after: open)..<close])
@@ -93,10 +93,10 @@ enum ARPTableReader {
         return String(data: data, encoding: .utf8)
     }
 
-    /// `arp` 给的 MAC 前导零是省掉的（`0:2:0:5e:0:0:96`），补成规整形式。
+    /// `arp` 给的 MAC 前导零是省掉的（`0:11:32:8c:e5:2f`），补成规整形式。
     ///
     /// 补零不只是好看：`DeviceMerger` 用归一化后的 MAC 做归并键，
-    /// 而 DSM 的 SSDP `serialNumber` 是**补了零的**去冒号 MAC（`02005e000096`）。
+    /// 而 DSM 的 SSDP `serialNumber` 是**补了零的**去冒号 MAC（`0011328ce52f`）。
     /// 两边形状不一致就对不上，多网卡归并会失效。
     static func canonicalMAC(_ raw: String) -> String {
         let parts = raw.split(separator: ":").map(String.init)

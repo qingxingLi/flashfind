@@ -15,7 +15,7 @@ public struct SynologyResponse: Equatable, Sendable {
     /// 报文类型：query=1，响应=2。自己发出去的 query 会环回，靠这个值丢掉。
     public var packetType: UInt32?
 
-    /// 服务器名（hostname），如 `demo-synology` / `FAKENAS001`。
+    /// 服务器名（hostname），如 `demo-synology` / `DS1621PLUS`。
     public var serverName: String?
 
     /// 设备自报的 IP。
@@ -31,7 +31,7 @@ public struct SynologyResponse: Equatable, Sendable {
     /// IP 获取方式：1=手动，0=DHCP。
     public var ipAssignment: UInt32?
 
-    /// MAC 地址，形如 `02:00:5E:00:00:88`。
+    /// MAC 地址，形如 `90:09:D0:5E:CC:5F`。
     public var mac: String?
 
     /// NAS 看到的查询方 IP（多网卡时有意义）。
@@ -237,7 +237,7 @@ public enum SynologyDiscoveryPacket {
         case 0x14: response.gateway = ipValue(value)
         case 0x15: response.dns = ipValue(value)
         case 0x18: response.ipAssignment = u32Value(value)
-        // MAC 统一成**大写**十六进制：NAS 自报的是小写（`02:00:5e:00:00:88`），
+        // MAC 统一成**大写**十六进制：NAS 自报的是小写（`90:09:d0:5e:cc:5f`），
         // ARP 表给的也是小写，而界面上按惯例显示大写。大小写只影响显示——
         // `DeviceMerger.normalizeKey` 比对时会去掉非字母数字并转小写。
         case 0x19: response.mac = stringValue(value).map { Self.canonicalMAC($0) }

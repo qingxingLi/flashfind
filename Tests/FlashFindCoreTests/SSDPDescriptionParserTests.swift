@@ -9,7 +9,7 @@ final class SSDPDescriptionParserTests: XCTestCase {
 
     /// ★ 真实夹具：群晖 DS124 的 description.xml。
     ///
-    /// 关键事实：`serialNumber` 是**去冒号的 MAC**（`02005e000096` ↔ `02:00:5e:00:00:96`）。
+    /// 关键事实：`serialNumber` 是**去冒号的 MAC**（`0011328ce52f` ↔ `00:11:32:8c:e5:2f`）。
     /// 这是 `DeviceMerger` 能把 SSDP 证据和 ARP/Synology 证据并成一台的前提。
     private let ds124XML = """
     <?xml version="1.0"?>
@@ -27,8 +27,8 @@ final class SSDPDescriptionParserTests: XCTestCase {
             <modelName>DS124</modelName>
             <modelNumber>DS124 7.2-72806</modelNumber>
             <modelType>NAS</modelType>
-            <serialNumber>02005e000096</serialNumber>
-            <UDN>uuid:73796E6F-6473-6D00-0000-02005e000096</UDN>
+            <serialNumber>0011328ce52f</serialNumber>
+            <UDN>uuid:73796E6F-6473-6D00-0000-0011328ce52f</UDN>
             <serviceList>
                 <service>
                     <URLBase>http://192.168.1.96:5000</URLBase>
@@ -50,7 +50,7 @@ final class SSDPDescriptionParserTests: XCTestCase {
     <manufacturer>TCL</manufacturer>
     <modelDescription>Media Renderer</modelDescription>
     <modelName>Windows Media Player</modelName>
-    <UDN>uuid:cccc0000-1111-4222-8333-000000000003</UDN>
+    <UDN>uuid:bb40b644-0d0f-4f3d-6acd-5f0821bb7abd</UDN>
     </device>
     <URLBase>http://192.168.1.58:49152</URLBase>
     </root>
@@ -64,7 +64,7 @@ final class SSDPDescriptionParserTests: XCTestCase {
         XCTAssertEqual(identity.modelName, "DS124")
         XCTAssertEqual(identity.modelDescription, "Synology NAS")
         XCTAssertEqual(identity.friendlyName, "demo-synology (DS124)")
-        XCTAssertEqual(identity.serialNumber, "02005e000096",
+        XCTAssertEqual(identity.serialNumber, "0011328ce52f",
                        "serialNumber 是去冒号 MAC，归并时就靠它跟 ARP 的 MAC 对上")
         XCTAssertEqual(identity.deviceType, "urn:schemas-upnp-org:device:Basic:1")
     }
@@ -131,12 +131,12 @@ final class SSDPDescriptionParserTests: XCTestCase {
     /// 归并出来的设备要装成界面能用的 `DiscoveredDevice`：名字、端口、类型都对。
     func testMakeDevicesCarriesNamePortAndKind() {
         var synology = DeviceEvidence(host: "192.168.1.88", sources: [.synologyDiscovery])
-        synology.synology = SynologyResponse(serverName: "FAKENAS001", dsmHTTPPort: 5002,
+        synology.synology = SynologyResponse(serverName: "DS1621PLUS", dsmHTTPPort: 5002,
                                              dsmHTTPSPort: 5003, model: "DS1621+")
         let merged = DeviceMerger.merge([synology])
         let devices = NetworkDiscovery.makeDevices(from: merged, existing: [])
         XCTAssertEqual(devices.count, 1)
-        XCTAssertEqual(devices[0].name, "FAKENAS001")
+        XCTAssertEqual(devices[0].name, "DS1621PLUS")
         XCTAssertEqual(devices[0].host, "192.168.1.88")
         XCTAssertEqual(devices[0].port, 5003, "DSM HTTPS 优于 HTTP")
         XCTAssertEqual(devices[0].kind, .nas)

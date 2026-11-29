@@ -13,7 +13,7 @@ import Foundation
 /// <manufacturer>Synology</manufacturer>
 /// <modelDescription>Synology NAS</modelDescription>
 /// <modelName>DS124</modelName>
-/// <serialNumber>02005e000096</serialNumber>
+/// <serialNumber>0011328ce52f</serialNumber>
 /// ```
 ///
 /// 这是**不依赖 mDNS、也不依赖 DSM 端口**的第三条识别通道——

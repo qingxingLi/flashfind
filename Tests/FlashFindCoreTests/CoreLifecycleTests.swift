@@ -35,9 +35,9 @@ final class CoreLifecycleTests: XCTestCase {
         let subject = NASSearchProvider(
             bridge: bridge,
             config: NASSourceConfig(host: "192.168.1.96", port: 5001,
-                                    username: "nasuser", scopes: ["/示例共享"]),
+                                    username: "flashfind", scopes: ["/示例共享"]),
             port: 5001)
-        try await subject.login(account: "nasuser", password: "p")
+        try await subject.login(account: "flashfind", password: "p")
         _ = try await subject.selectScopes(["/示例共享"])
         XCTAssertTrue(subject.ready, "前置：应已就绪")
         return subject
@@ -93,7 +93,7 @@ final class CoreLifecycleTests: XCTestCase {
         let subject = NASSearchProvider(
             bridge: bridge,
             config: NASSourceConfig(host: "192.168.1.96", port: 5001,
-                                    username: "nasuser", scopes: ["/示例共享"]),
+                                    username: "flashfind", scopes: ["/示例共享"]),
             port: 5001)
         bridge.processGeneration = 7
 
@@ -109,7 +109,7 @@ final class CoreLifecycleTests: XCTestCase {
 
         // 重新走一遍连接流程。
         bridge.responses["login"] = ["event": "authState", "state": "scopeReady", "isManager": false]
-        try await subject.login(account: "nasuser", password: "p")
+        try await subject.login(account: "flashfind", password: "p")
         XCTAssertTrue(subject.ready)
         XCTAssertFalse(subject.needsReconnectAfterCoreRestart, "重连后应绑定到新的代次")
 

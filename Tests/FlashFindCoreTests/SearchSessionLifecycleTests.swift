@@ -49,9 +49,9 @@ final class SearchSessionLifecycleTests: XCTestCase {
         let subject = NASSearchProvider(
             bridge: bridge,
             config: NASSourceConfig(host: "192.168.1.96", port: 5001,
-                                    username: "nasuser", scopes: [scope]),
+                                    username: "flashfind", scopes: [scope]),
             port: 5001)
-        try await subject.login(account: "nasuser", password: "p")
+        try await subject.login(account: "flashfind", password: "p")
         _ = try await subject.selectScopes([scope])
         XCTAssertTrue(subject.ready, "前置：应已就绪")
         return subject
@@ -166,7 +166,7 @@ final class SearchSessionLifecycleTests: XCTestCase {
         subject.autoReconnect = { provider in
             recovered += 1
             _ = try? await provider.discover()
-            try? await provider.login(account: "nasuser", password: "p")
+            try? await provider.login(account: "flashfind", password: "p")
             return (try? await provider.selectScopes([self.scope])) ?? false
         }
         bridge.processGeneration = 2 // 核心重启

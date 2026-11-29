@@ -181,8 +181,8 @@ public struct MergedDevice: Equatable, Sendable {
 ///    （DSM 的 SSDP serialNumber 恰好是去冒号 MAC，两边因此能对上）；
 /// 3. **additionalHosts 也是键**：SSDP LOCATION 指向的地址若另有证据，归并到一处。
 ///
-/// 归一化：序列号/MAC 去掉所有非字母数字字符后小写比对——`02:00:5E:00:00:88`
-/// 与 `02005e000088` 必须视为同一个值。
+/// 归一化：序列号/MAC 去掉所有非字母数字字符后小写比对——`90:09:D0:5E:CC:5F`
+/// 与 `9009d05ecc5f` 必须视为同一个值。
 public enum DeviceMerger {
 
     public static func merge(_ evidence: [DeviceEvidence]) -> [MergedDevice] {
@@ -340,7 +340,7 @@ public enum DeviceMerger {
 
     /// 序列号/MAC 归一：去掉所有非字母数字字符，转小写。
     ///
-    /// `02:00:5E:00:00:88` 与 `02005e000088` 必须是同一个值——DSM 的 SSDP
+    /// `90:09:D0:5E:CC:5F` 与 `9009d05ecc5f` 必须是同一个值——DSM 的 SSDP
     /// serialNumber 就是去冒号 MAC，两边格式不同但指的是同一个东西。
     static func normalizeKey(_ raw: String) -> String? {
         let filtered = raw.lowercased().filter { $0.isLetter || $0.isNumber }

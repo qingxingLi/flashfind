@@ -23,7 +23,7 @@ final class CredentialStoreTests: XCTestCase {
         try? FileManager.default.removeItem(at: directory)
     }
 
-    private let account = "nas-source:0000BBBB-1111-4222-8333-000000000002"
+    private let account = "nas-source:E0610DE7-7616-4F47-AB79-14FCD1985E8F"
 
     func testSavedCredentialCanBeReadBack() throws {
         try CredentialStore.save("s3cret", account: account)
@@ -224,7 +224,7 @@ final class CredentialMutationAuditTests: XCTestCase {
         try? FileManager.default.removeItem(at: directory)
     }
 
-    private let account = "nas-source:0000AAAA-1111-4222-8333-000000000001"
+    private let account = "nas-source:932A0C73-8F29-4BE1-8831-E9FBB719C962"
 
     func testSaveIsReportedWithoutLeakingThePassword() throws {
         try CredentialStore.save("s3cret", account: account, reason: "连接成功后保存（向导）")
@@ -234,7 +234,7 @@ final class CredentialMutationAuditTests: XCTestCase {
         XCTAssertEqual(mutation.storedCount, 1)
         XCTAssertEqual(mutation.reason, "连接成功后保存（向导）")
         // 记录里只允许出现来源标识：账号名前缀要去掉，密码绝不能出现。
-        XCTAssertEqual(mutation.sourceKey, "0000AAAA-1111-4222-8333-000000000001")
+        XCTAssertEqual(mutation.sourceKey, "932A0C73-8F29-4BE1-8831-E9FBB719C962")
         XCTAssertFalse(mutation.sourceKey.contains("nas-source:"), "账号名前缀要脱敏掉")
         XCTAssertFalse(String(describing: mutation).contains("s3cret"), "审计记录里不许出现密码")
     }

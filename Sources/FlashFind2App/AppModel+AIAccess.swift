@@ -97,6 +97,7 @@ extension AppModel {
     func applyLocalScopeToProvider() {
         localProvider.folders = localFolders
         localProvider.mode = localSearchMode
+        localProvider.includeContent = includeContentSearch
     }
 
     /// 拿到 MCP 与 GUI **共用的那个**调度器（Phase 6.3b-1）。

@@ -114,7 +114,8 @@ struct OnboardingView: View {
         // §「完成以后不要直接结束」：立刻把主搜索窗口打开并聚焦，
         // 让第一次真实搜索就发生在引导结束的下一秒。
         NSApp.activate(ignoringOtherApps: true)
-        NotificationCenter.default.post(name: .showFlashFind2, object: nil)
+        // 引导走完直接接着看演示：在真实搜索面板上演，数据全是通用的。
+        TourRunner.shared.start(model: model)
     }
 }
 

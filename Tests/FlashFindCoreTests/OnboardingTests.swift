@@ -49,7 +49,7 @@ final class OnboardingTests: XCTestCase {
 
     // MARK: - 从真实配置推导状态
 
-    private func source(host: String = "192.0.2.96", username: String = "nasuser",
+    private func source(host: String = "192.0.2.96", username: String = "flashfind",
                         scopes: [String] = ["/示例共享文件夹", "/项目资料"],
                         name: String = "公司 NAS") -> NASSourceConfig {
         NASSourceConfig(name: name, vendor: .synology, host: host, port: 5001,

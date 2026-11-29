@@ -235,7 +235,7 @@ final class DeviceClassifierTests: XCTestCase {
 
     /// 只有 ARP 在线 → 未知。实测 111 台在线主机里大半是这种。
     func testARPOnlyIsUnknown() {
-        let evidence = DeviceEvidence(host: "192.168.1.7", mac: "02:00:5E:00:00:07", sources: [.arp])
+        let evidence = DeviceEvidence(host: "192.168.1.7", mac: "70:85:C4:B2:88:77", sources: [.arp])
         XCTAssertEqual(DeviceClassifier.classify(evidence).kind, .unknown)
     }
 

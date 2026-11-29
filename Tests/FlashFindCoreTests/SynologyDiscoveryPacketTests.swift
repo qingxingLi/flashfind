@@ -14,9 +14,9 @@ final class SynologyDiscoveryPacketTests: XCTestCase {
 
     /// 192.168.1.88（DS1621+，DSM 7.3.2，**一条 mDNS 都不广播**的那台）。
     private let ds1621Hex = """
-    1234567853594e4f191130323a30303a35653a30303a30303a38381204c0a80158100400000000\
-    1304ffffff001804010000001504727272721404c0a80101a30400000000010402000000110a46\
-    414b454e41533030311e04c0a8015cc00d46414b45303030303030303031730a46414b45303030\
+    1234567853594e4f191139303a30393a64303a35653a63633a35661204c0a80158100400000000\
+    1304ffffff001804010000001504727272721404c0a80101a30400000000010402000000110a44\
+    5331363231504c55531e04c0a8015cc00d46414b45303030303030303031730a46414b45303030\
     303939a40400000201a6047800000050005200540400000000560058005a005c00510053005504\
     00000000570059005b005d00a704010000004804010000004904f94f01007705372e332e329004\
     0400000078074453313632312b701473796e6f6c6f67795f76313030305f313632312bc1034453\
@@ -26,10 +26,10 @@ final class SynologyDiscoveryPacketTests: XCTestCase {
 
     /// 192.168.1.96（DS124，DSM 7.2.2，有 mDNS 的那台）。
     private let ds124Hex = """
-    1234567853594e4f191130323a30303a35653a30303a30303a39361204c0a801601004000000\
+    1234567853594e4f191130303a31313a33323a38633a65353a32661204c0a801601004000000\
     001304ffffff001804010000001504727272721404c0a80101a3040000000001040200000011\
-    0d64656d6f2d73796e6f6c6f67791e04c0a8015cc00d46414b45303030303030303032730a4e46\
-    4b45444d30303032a40400000201a6047800000050005200540400000000560058005a005c00\
+    0d64656d6f2d73796e6f6c6f67791e04c0a8015cc00d46414b45303030303030303032730a3833\
+    51454e3339383038a40400000201a6047800000050005200540400000000560058005a005c00\
     51005300550400000000570059005b005d00a704010000004804010000004904661c01007705\
     372e322e3290040000000078054453313234701773796e6f6c6f67795f72746431363139625f\
     6473313234c10344534d8004000000007b040000000071040000000075048813000076048913\
@@ -72,8 +72,8 @@ final class SynologyDiscoveryPacketTests: XCTestCase {
             SynologyDiscoveryPacket.parseResponse(data(fromHex: ds1621Hex), responderAddress: "192.168.1.88"))
         XCTAssertEqual(response.model, "DS1621+")
         XCTAssertEqual(response.serial, "FAKE000000001")
-        XCTAssertEqual(response.mac, "02:00:5E:00:00:88")
-        XCTAssertEqual(response.serverName, "FAKENAS001")
+        XCTAssertEqual(response.mac, "90:09:D0:5E:CC:5F")
+        XCTAssertEqual(response.serverName, "DS1621PLUS")
         XCTAssertEqual(response.ip, "192.168.1.88")
         XCTAssertEqual(response.netmask, "255.255.255.0")
         XCTAssertEqual(response.gateway, "192.168.1.1")
@@ -98,7 +98,7 @@ final class SynologyDiscoveryPacketTests: XCTestCase {
             SynologyDiscoveryPacket.parseResponse(data(fromHex: ds124Hex), responderAddress: "192.168.1.96"))
         XCTAssertEqual(response.model, "DS124")
         XCTAssertEqual(response.serial, "FAKE000000002")
-        XCTAssertEqual(response.mac, "02:00:5E:00:00:96")
+        XCTAssertEqual(response.mac, "00:11:32:8C:E5:2F")
         XCTAssertEqual(response.serverName, "demo-synology")
         XCTAssertEqual(response.dsmVersion, "7.2.2")
         XCTAssertEqual(response.dsmBuild, 72806)
@@ -164,8 +164,8 @@ final class SynologyDiscoveryPacketTests: XCTestCase {
         let full = data(fromHex: ds1621Hex)
         let cut = full.prefix(120)   // MAC(0x19)/IP(0x12)/serverName(0x11)/serial(0xC0) 都在前 120 字节里
         let response = try XCTUnwrap(SynologyDiscoveryPacket.parseResponse(Data(cut)))
-        XCTAssertEqual(response.mac, "02:00:5E:00:00:88")
-        XCTAssertEqual(response.serverName, "FAKENAS001")
+        XCTAssertEqual(response.mac, "90:09:D0:5E:CC:5F")
+        XCTAssertEqual(response.serverName, "DS1621PLUS")
         XCTAssertEqual(response.serial, "FAKE000000001", "serial 落在前 120 字节里，截到这儿还保得住")
         XCTAssertNil(response.model, "model(0x78) 在后半段，被截掉了就是没有——不许猜")
     }

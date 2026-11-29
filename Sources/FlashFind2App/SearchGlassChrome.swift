@@ -150,6 +150,24 @@ struct SearchSegmentLens: View {
     }
 }
 
+/// 滚动中的遮罩替身：一块淡淡的实色 + 细描边，**不做背景采样**。
+///
+/// 玻璃遮罩（`SearchGlassLens`）盖在正在滚动的内容上时，每一帧都要重新采样背景
+/// 做折射 —— 那是滚动掉帧最贵的一环，而滚动时用户根本看不清折射。
+/// 这块替身放在这里（而不是结果模块里）是因为圆角/描边属于"表面"，
+/// `AppLayerStructureTests` 也守着「结果模块不许自己定圆角」这条。
+struct SearchGlassLensScrollFallback: View {
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: SearchModuleLayout.rowLensRadius, style: .continuous)
+    }
+
+    var body: some View {
+        shape
+            .fill(.primary.opacity(0.07))
+            .overlay { shape.strokeBorder(.primary.opacity(0.10), lineWidth: 0.5) }
+    }
+}
+
 /// 让「遮罩滑过时字变大变小」真正逐帧发生。
 ///
 /// ★ 关键点：它必须 `Animatable`。只在状态变了之后重算一次 `scaleEffect`，

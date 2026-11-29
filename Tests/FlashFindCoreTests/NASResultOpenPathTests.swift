@@ -65,7 +65,7 @@ final class NASResultOpenPathTests: XCTestCase {
     /// 这就是修复前必然失败的那条链。
     func testRealisticResultPathPassesValidation() throws {
         let locator = locator(["/示例共享"])
-        let path = "/示例共享/示例资料/供应商质量手册.pdf"
+        let path = "/示例共享/示例资料/03 供应商质量手册_6.3版_中文_260612.pdf"
         let root = try XCTUnwrap(locator.owningRoot(path: path))
         XCTAssertEqual(root, "/示例共享")
 

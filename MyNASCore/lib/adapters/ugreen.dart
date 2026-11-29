@@ -1064,9 +1064,10 @@ class UGreenAdapter implements NasBrandAdapter {
     if (value is int) {
       // 上游: :1207-1213 —— 小于 10000000000 视为秒，否则视为毫秒。
       if (value < 10000000000) {
-        return DateTime.fromMillisecondsSinceEpoch(value * 1000);
+        // isUtc: true —— 见 fnos.dart 的同名注释（无时区的 ISO 字符串解析不了）。
+        return DateTime.fromMillisecondsSinceEpoch(value * 1000, isUtc: true);
       } else {
-        return DateTime.fromMillisecondsSinceEpoch(value);
+        return DateTime.fromMillisecondsSinceEpoch(value, isUtc: true);
       }
     } else if (value is String) {
       final parsed = DateTime.tryParse(value);

@@ -92,7 +92,7 @@ final class NASSourceConfigTests: XCTestCase {
     // MARK: 配置就绪判定
 
     func testSearchConfiguredRequiresScope() {
-        var config = NASSourceConfig(host: "192.0.2.96", port: 5001, username: "nasuser")
+        var config = NASSourceConfig(host: "192.0.2.96", port: 5001, username: "flashfind")
         XCTAssertTrue(config.isConnectConfigured)
         XCTAssertFalse(config.isSearchConfigured, "没选搜索位置时不能算可搜索")
         config.scopes = ["/示例共享"]
@@ -100,7 +100,7 @@ final class NASSourceConfigTests: XCTestCase {
     }
 
     func testSearchConfiguredRejectsRootScope() {
-        var config = NASSourceConfig(host: "192.0.2.96", port: 5001, username: "nasuser", scopes: ["/"])
+        var config = NASSourceConfig(host: "192.0.2.96", port: 5001, username: "flashfind", scopes: ["/"])
         XCTAssertFalse(config.isSearchConfigured, "整盘范围不是合法的搜索位置")
     }
 
@@ -115,20 +115,20 @@ final class NASSourceConfigTests: XCTestCase {
     /// 界面看着没问题、后台却判「未配置」——同一件事两套判定，
     /// 表现就是「点了没反应」。
     func testConnectConfiguredWhenPortOnlyInAddress() {
-        let config = NASSourceConfig(host: "192.0.2.96:5001", username: "nasuser")
+        let config = NASSourceConfig(host: "192.0.2.96:5001", username: "flashfind")
         XCTAssertFalse(config.hasPort)
         XCTAssertTrue(config.hasEffectivePort)
         XCTAssertTrue(config.isConnectConfigured)
     }
 
     func testSearchConfiguredWhenPortOnlyInAddress() {
-        let config = NASSourceConfig(host: "192.0.2.96:5001", username: "nasuser",
+        let config = NASSourceConfig(host: "192.0.2.96:5001", username: "flashfind",
                                      scopes: ["/示例共享"])
         XCTAssertTrue(config.isSearchConfigured)
     }
 
     func testNotConfiguredWithoutAnyPort() {
-        let config = NASSourceConfig(host: "192.0.2.96", username: "nasuser")
+        let config = NASSourceConfig(host: "192.0.2.96", username: "flashfind")
         XCTAssertFalse(config.isConnectConfigured)
     }
 
@@ -267,9 +267,9 @@ final class NASSourceConfigTests: XCTestCase {
 
     func testConfigRoundTripsThroughJSON() throws {
         var original = NASSourceConfig(id: "s1", name: "办公室 NAS", vendor: .synology,
-                                       host: "192.0.2.88", port: 5003, username: "nasuser",
+                                       host: "192.0.2.88", port: 5003, username: "flashfind",
                                        scope: "/示例共享", certificateSHA256: "abc", enabled: true,
-                                       smbUsername: "nasuser", rememberPassword: true)
+                                       smbUsername: "flashfind", rememberPassword: true)
         original.normalizeHost()
         let data = try JSONEncoder().encode([original])
         let decoded = try JSONDecoder().decode([NASSourceConfig].self, from: data)
@@ -329,7 +329,7 @@ final class NASSourceConfigTests: XCTestCase {
     func fixture(host: String, scope: String) -> NASSourceConfig {
         NASSourceConfig(id: host.replacingOccurrences(of: ".", with: "-"),
                         name: "测试 NAS", vendor: .synology, host: host, port: 5001,
-                        username: "nasuser", scope: scope)
+                        username: "flashfind", scope: scope)
     }
 }
 
@@ -353,7 +353,7 @@ final class NASPortAndMountTests: XCTestCase {
     // MARK: 端口
 
     func testPortIsRequiredForConnect() {
-        var config = NASSourceConfig(host: "192.0.2.96", username: "nasuser")
+        var config = NASSourceConfig(host: "192.0.2.96", username: "flashfind")
         XCTAssertFalse(config.hasPort, "端口没填时不算配置完整")
         XCTAssertFalse(config.isConnectConfigured)
         config.port = 5001
@@ -362,7 +362,7 @@ final class NASPortAndMountTests: XCTestCase {
     }
 
     func testOutOfRangePortIsRejected() {
-        var config = NASSourceConfig(host: "192.0.2.96", port: 0, username: "nasuser")
+        var config = NASSourceConfig(host: "192.0.2.96", port: 0, username: "flashfind")
         XCTAssertFalse(config.hasPort)
         config.port = 70000
         XCTAssertFalse(config.hasPort, "越界端口不可用")
@@ -380,7 +380,7 @@ final class NASPortAndMountTests: XCTestCase {
 
     func testSecondSynologyUsesItsOwnPort() {
         // 实机事实：.88 的 5001 关闭，真实入口在 5003。
-        var config = NASSourceConfig(host: "192.0.2.88", port: 5003, username: "nasuser")
+        var config = NASSourceConfig(host: "192.0.2.88", port: 5003, username: "flashfind")
         config.normalizeHost()
         XCTAssertEqual(config.port, 5003)
         XCTAssertEqual(EndpointProbe.host(of: config.host), "192.0.2.88")
@@ -389,7 +389,7 @@ final class NASPortAndMountTests: XCTestCase {
     // MARK: 挂载
 
     func testMountTargetBuildsSafeSMBURL() throws {
-        let target = SMBMountService.Target(host: "192.0.2.96", share: "示例共享", username: "nasuser")
+        let target = SMBMountService.Target(host: "192.0.2.96", share: "示例共享", username: "flashfind")
         let url = try XCTUnwrap(target.smbURL)
         XCTAssertEqual(url.scheme, "smb")
         XCTAssertEqual(url.host, "192.0.2.96")
@@ -744,7 +744,7 @@ final class SourceReadinessTests: XCTestCase {
                           scopes: [String]) -> NASSearchProvider {
         NASSearchProvider(bridge: bridge,
                           config: NASSourceConfig(host: "192.0.2.96", port: 5001,
-                                                   username: "nasuser", scopes: scopes),
+                                                   username: "flashfind", scopes: scopes),
                           port: 5001)
     }
 
@@ -755,7 +755,7 @@ final class SourceReadinessTests: XCTestCase {
         bridge.responses["login"] = ["event": "authState", "state": "authenticated", "isManager": false]
         let subject = provider(bridge, scopes: [])
 
-        try await subject.login(account: "nasuser", password: "p")
+        try await subject.login(account: "flashfind", password: "p")
 
         XCTAssertFalse(subject.ready, "只完成身份校验还不算就绪——范围尚未绑定")
     }
@@ -766,7 +766,7 @@ final class SourceReadinessTests: XCTestCase {
         bridge.responses["login"] = ["event": "authState", "state": "scopeReady", "isManager": false]
         let subject = provider(bridge, scopes: ["/示例共享"])
 
-        try await subject.login(account: "nasuser", password: "p")
+        try await subject.login(account: "flashfind", password: "p")
 
         XCTAssertTrue(subject.ready, "核心确认了范围才可就绪")
     }
@@ -780,7 +780,7 @@ final class SourceReadinessTests: XCTestCase {
                                           "scopes": ["/示例共享", "/docker"]]
         let subject = provider(bridge, scopes: [])
 
-        try await subject.login(account: "nasuser", password: "p")
+        try await subject.login(account: "flashfind", password: "p")
         XCTAssertFalse(subject.ready)
         let bound = try await subject.selectScopes(["/示例共享", "/docker"])
 
@@ -797,7 +797,7 @@ final class SourceReadinessTests: XCTestCase {
         // 配置带着位置（之前保存下来的），但核心刚登录、什么都没绑。
         let subject = provider(bridge, scopes: ["/示例共享"])
 
-        try await subject.login(account: "nasuser", password: "p")
+        try await subject.login(account: "flashfind", password: "p")
 
         XCTAssertFalse(subject.ready,
                        "读 Swift 侧配置会误判就绪——必须读核心确认过的范围")
@@ -809,7 +809,7 @@ final class SourceReadinessTests: XCTestCase {
         bridge.responses["login"] = ["event": "authState", "state": "authenticated", "isManager": false]
         bridge.responses["selectScope"] = ["event": "scopeState", "state": "scopeReady", "scopes": ["/示例共享"]]
         let subject = provider(bridge, scopes: [])
-        try await subject.login(account: "nasuser", password: "p")
+        try await subject.login(account: "flashfind", password: "p")
         _ = try await subject.selectScopes(["/示例共享"])
         XCTAssertTrue(subject.ready)
 

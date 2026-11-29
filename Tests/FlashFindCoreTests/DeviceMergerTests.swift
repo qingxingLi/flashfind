@@ -16,16 +16,16 @@ final class DeviceMergerTests: XCTestCase {
     /// 192.168.1.152 与 192.168.3.4（SSDP LOCATION 交叉引用 + ARP）。
     /// 不归并的话用户看到的是「三台 NAS」。
     func testMultiNICSynologyIsMergedIntoOneDevice() {
-        let synology = SynologyResponse(serverName: "FAKENAS001",
+        let synology = SynologyResponse(serverName: "DS1621PLUS",
                                         ip: "192.168.1.88",
-                                        mac: "02:00:5E:00:00:88",
+                                        mac: "90:09:D0:5E:CC:5F",
                                         dsmHTTPPort: 5002,
                                         dsmHTTPSPort: 5003,
                                         dsmVersion: "7.3.2",
                                         model: "DS1621+",
                                         serial: "FAKE000000001")
         var primary = DeviceEvidence(host: "192.168.1.88", sources: [.synologyDiscovery, .arp])
-        primary.mac = "02:00:5E:00:00:88"
+        primary.mac = "90:09:D0:5E:CC:5F"
         primary.synology = synology
         primary.openPorts = [445]   // TCP fallback 的命中
 
@@ -44,7 +44,7 @@ final class DeviceMergerTests: XCTestCase {
         XCTAssertEqual(merged[0].host, "192.168.1.88", "主 IP 取最小的那个，输出才稳定")
         XCTAssertEqual(merged[0].additionalHosts, ["192.168.1.152", "192.168.3.4"])
         XCTAssertEqual(merged[0].model, "DS1621+")
-        XCTAssertEqual(merged[0].displayName, "FAKENAS001", "显示名优先用设备自报的服务器名")
+        XCTAssertEqual(merged[0].displayName, "DS1621PLUS", "显示名优先用设备自报的服务器名")
         XCTAssertEqual(merged[0].bestPort, 5003, "DSM HTTPS 优先于 SMB 445")
         XCTAssertEqual(merged[0].evidence.sources,
                        Set<DiscoverySource>([.synologyDiscovery, .ssdp, .arp]),
@@ -56,10 +56,10 @@ final class DeviceMergerTests: XCTestCase {
     /// DSM 的 SSDP `serialNumber` 填的是**去冒号 MAC**，而 ARP/Synology 给的是
     /// 带冒号 MAC——不归一就对不上，多网口归并会失效。
     func testMACNormalizationMatchesAcrossFormats() {
-        let a = DeviceEvidence(host: "192.168.1.10", mac: "02:00:5E:00:00:88", sources: [.arp])
+        let a = DeviceEvidence(host: "192.168.1.10", mac: "90:09:D0:5E:CC:5F", sources: [.arp])
         let b = DeviceEvidence(host: "192.168.1.11",
                                sources: [.ssdp],
-                               ssdp: SSDPIdentity(serialNumber: "02005e000088"))
+                               ssdp: SSDPIdentity(serialNumber: "9009d05ecc5f"))
         let merged = DeviceMerger.merge([a, b])
         XCTAssertEqual(merged.count, 1)
         XCTAssertEqual(merged[0].additionalHosts, ["192.168.1.11"])
@@ -95,9 +95,9 @@ final class DeviceMergerTests: XCTestCase {
 
     /// 没有共同点的两台设备各是各的。
     func testDifferentDevicesStaySeparate() {
-        let nas = DeviceEvidence(host: "192.168.1.96", mac: "02:00:5E:00:00:96",
+        let nas = DeviceEvidence(host: "192.168.1.96", mac: "00:11:32:8C:E5:2F",
                                  serials: ["FAKE000000002"], sources: [.synologyDiscovery])
-        let macBook = DeviceEvidence(host: "192.168.1.92", mac: "02:00:5E:00:00:11",
+        let macBook = DeviceEvidence(host: "192.168.1.92", mac: "A4:83:E7:11:22:33",
                                      serviceTypes: ["_smb._tcp"], sources: [.bonjour])
         let merged = DeviceMerger.merge([nas, macBook])
         XCTAssertEqual(merged.count, 2)
@@ -107,12 +107,12 @@ final class DeviceMergerTests: XCTestCase {
     func testSameHostEvidenceFoldsIntoOne() {
         var synology = DeviceEvidence(host: "192.168.1.96", sources: [.synologyDiscovery])
         synology.synology = SynologyResponse(serverName: "demo-synology",
-                                             mac: "02:00:5E:00:00:96",
+                                             mac: "00:11:32:8C:E5:2F",
                                              model: "DS124",
                                              serial: "FAKE000000002")
         var ssdp = DeviceEvidence(host: "192.168.1.96", sources: [.ssdp])
         ssdp.ssdp = SSDPIdentity(manufacturer: "Synology", modelName: "DS124")
-        let arp = DeviceEvidence(host: "192.168.1.96", mac: "02:00:5E:00:00:96", sources: [.arp])
+        let arp = DeviceEvidence(host: "192.168.1.96", mac: "00:11:32:8C:E5:2F", sources: [.arp])
         var bonjour = DeviceEvidence(host: "192.168.1.96", sources: [.bonjour])
         bonjour.serviceTypes = ["_smb._tcp", "_webdavs._tcp", "_afpovertcp._tcp", "_device-info._tcp"]
         bonjour.hostnames = ["demo-synology.local"]
@@ -136,10 +136,10 @@ final class DeviceMergerTests: XCTestCase {
     /// 显示名优先级：Synology server_name > SSDP friendlyName > 主机名 > IP。
     func testDisplayNamePreferenceOrder() {
         var withSynology = DeviceEvidence(host: "192.168.1.1", hostnames: ["某台设备.local"])
-        withSynology.synology = SynologyResponse(serverName: "FAKENAS001")
+        withSynology.synology = SynologyResponse(serverName: "DS1621PLUS")
         withSynology.ssdp = SSDPIdentity(friendlyName: "友好名")
         XCTAssertEqual(DeviceMerger.displayName(of: withSynology, fallback: "192.168.1.1"),
-                       "FAKENAS001")
+                       "DS1621PLUS")
 
         var withSSDP = DeviceEvidence(host: "192.168.1.2", hostnames: ["某台设备.local"])
         withSSDP.ssdp = SSDPIdentity(friendlyName: "友好名")
@@ -187,9 +187,9 @@ final class DeviceMergerTests: XCTestCase {
 
     /// 同主机两份 Synology 自述，信息更完整的那份胜出（与到达顺序无关）。
     func testMoreCompleteSynologyWinsRegardlessOfOrder() {
-        let sparse = SynologyResponse(serverName: "FAKENAS001")
-        let rich = SynologyResponse(serverName: "FAKENAS001",
-                                    mac: "02:00:5E:00:00:88",
+        let sparse = SynologyResponse(serverName: "DS1621PLUS")
+        let rich = SynologyResponse(serverName: "DS1621PLUS",
+                                    mac: "90:09:D0:5E:CC:5F",
                                     dsmHTTPPort: 5002,
                                     dsmHTTPSPort: 5003,
                                     dsmVersion: "7.3.2",
@@ -222,8 +222,8 @@ final class DeviceMergerTests: XCTestCase {
 
     /// 输入顺序打乱不影响输出（归并是确定性的）。
     func testMergeIsDeterministicRegardlessOfInputOrder() {
-        let a = DeviceEvidence(host: "192.168.1.88", mac: "02:00:5E:00:00:88", sources: [.arp])
-        let b = DeviceEvidence(host: "192.168.1.152", mac: "02:00:5E:00:00:88", sources: [.arp])
+        let a = DeviceEvidence(host: "192.168.1.88", mac: "90:09:D0:5E:CC:5F", sources: [.arp])
+        let b = DeviceEvidence(host: "192.168.1.152", mac: "90:09:D0:5E:CC:5F", sources: [.arp])
         let c = DeviceEvidence(host: "192.168.1.96", serials: ["FAKE000000002"], sources: [.arp])
         let forward = DeviceMerger.merge([a, b, c])
         let backward = DeviceMerger.merge([c, b, a])
@@ -239,7 +239,7 @@ final class DeviceMergerTests: XCTestCase {
     /// host 为空的证据直接丢弃——没有主键的证据没法用。
     func testEvidenceWithoutHostIsDropped() {
         let merged = DeviceMerger.merge([
-            DeviceEvidence(host: "", mac: "02:00:5E:00:00:88", sources: [.arp]),
+            DeviceEvidence(host: "", mac: "90:09:D0:5E:CC:5F", sources: [.arp]),
             DeviceEvidence(host: "192.168.1.88", sources: [.arp]),
         ])
         XCTAssertEqual(merged.count, 1)

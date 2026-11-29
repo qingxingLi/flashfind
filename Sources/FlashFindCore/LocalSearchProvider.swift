@@ -15,6 +15,11 @@ import Foundation
     private var activeEmit: (@MainActor (ProviderEvent) -> Void)?
     private var activeEmitQueryID: UUID?
     public var folders: [URL] = []
+    /// 「也搜索文件内容」（仅本机）。由 `AppModel` 从设置里读出来灌进来。
+    ///
+    /// 放在 provider 上而不是每次 search 传参：GUI 与 MCP 共用同一个 provider，
+    /// 而这条设置是**用户偏好**，不是某一次查询的属性。
+    public var includeContent = false
     /// 本机搜索方式。
     ///
     /// ★ 这一项是 `folders` 判不出来、必须由设置显式给出的：
@@ -115,7 +120,8 @@ import Foundation
             // 该走哪条路由 `mode` 决定；走到这条分支就只剩「全盘」一种含义，
             // 所以 `folders` 在这一分支里根本不该被读到。要限定目录就走
             // `searchSelectedFolders`（真遍历、不碰索引）。
-            let results = try await provider.search(parsed.keywords, extensions: parsed.extensions)
+            let results = try await provider.search(parsed.keywords, extensions: parsed.extensions,
+                                                    includeContent: includeContent)
             guard active == queryID, !Task.isCancelled else { return }
             emit(ProviderEvent(queryID: queryID, sourceID: source.id, results: results,
                                state: provider.deadlineExceeded ? .timedOut : .completed,

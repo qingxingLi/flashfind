@@ -14,7 +14,7 @@ final class NASPortResolutionTests: XCTestCase {
 
     /// 用户把 `192.168.1.96:5001` 整串写进地址栏、端口框留空。
     func testAddressWithPortStillYieldsEffectivePort() {
-        let config = NASSourceConfig(host: "192.168.1.96:5001", username: "nasuser")
+        let config = NASSourceConfig(host: "192.168.1.96:5001", username: "flashfind")
         XCTAssertEqual(config.hostName, "192.168.1.96")
         // 端口字段确实还是空的——这就是按钮会变灰的原因。
         XCTAssertFalse(config.hasPort)
@@ -83,7 +83,7 @@ final class NASPortResolutionTests: XCTestCase {
 
     /// 端口只写在地址里时按钮也要亮。
     func testConnectEnabledWhenPortOnlyInAddress() {
-        let config = NASSourceConfig(host: "192.168.1.96:5001", username: "nasuser")
+        let config = NASSourceConfig(host: "192.168.1.96:5001", username: "flashfind")
         // 用有效端口判定 → 可连接。
         XCTAssertTrue(ConnectButtonState.canConnect(busy: false, host: config.hostName,
                                                     hasPort: config.hasEffectivePort,
@@ -117,21 +117,21 @@ final class NASPortResolutionTests: XCTestCase {
     // MARK: - 改地址或账号后不能用旧凭据
 
     func testEndpointDiffersWhenHostChanges() {
-        let original = NASSourceConfig(host: "192.168.1.96", port: 5001, username: "nasuser")
-        let edited = NASSourceConfig(host: "192.168.1.88", port: 5001, username: "nasuser")
+        let original = NASSourceConfig(host: "192.168.1.96", port: 5001, username: "flashfind")
+        let edited = NASSourceConfig(host: "192.168.1.88", port: 5001, username: "flashfind")
         XCTAssertFalse(original.hasSameEndpoint(as: edited))
     }
 
     func testEndpointDiffersWhenUsernameChanges() {
-        let original = NASSourceConfig(host: "192.168.1.96", port: 5001, username: "nasuser")
+        let original = NASSourceConfig(host: "192.168.1.96", port: 5001, username: "flashfind")
         let edited = NASSourceConfig(host: "192.168.1.96", port: 5001, username: "admin")
         XCTAssertFalse(original.hasSameEndpoint(as: edited))
     }
 
     func testEndpointSameWhenNothingRelevantChanged() {
-        let original = NASSourceConfig(host: "192.168.1.96", port: 5001, username: "nasuser")
+        let original = NASSourceConfig(host: "192.168.1.96", port: 5001, username: "flashfind")
         let renamed = NASSourceConfig(name: "客厅 NAS", host: "192.168.1.96", port: 5001,
-                                      username: "nasuser")
+                                      username: "flashfind")
         XCTAssertTrue(original.hasSameEndpoint(as: renamed))
     }
 
@@ -140,8 +140,8 @@ final class NASPortResolutionTests: XCTestCase {
     /// 同一个设备、同一个账号，换个端口（5001 → 5003）密码并不会变。
     /// 若把端口也算进身份，用户每次调端口都要重敲一遍密码，纯属添堵。
     func testPortChangeDoesNotInvalidateCredential() {
-        let original = NASSourceConfig(host: "192.168.1.96", port: 5001, username: "nasuser")
-        let edited = NASSourceConfig(host: "192.168.1.96", port: 5003, username: "nasuser")
+        let original = NASSourceConfig(host: "192.168.1.96", port: 5001, username: "flashfind")
+        let edited = NASSourceConfig(host: "192.168.1.96", port: 5003, username: "flashfind")
         XCTAssertTrue(original.hasSameEndpoint(as: edited))
     }
 }

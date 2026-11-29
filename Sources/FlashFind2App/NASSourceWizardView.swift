@@ -565,7 +565,7 @@ struct NASSourceWizardView: View {
                     if model.draftSource.vendor.requiresAccountPassword {
                         HStack(alignment: .bottom, spacing: 14) {
                             fieldRow("账号") {
-                                TextField("nasuser", text: $model.draftSource.username)
+                                TextField("flashfind", text: $model.draftSource.username)
                                     .textFieldStyle(.roundedBorder)
                                     .accessibilityIdentifier("nas-user")
                             }

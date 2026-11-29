@@ -697,6 +697,11 @@ Future<void> searchTests(FnosFixture fixture) async {
     expectEqual(items.first.path, '/vol2/1000/子目录/hit_0.pdf', '逻辑全路径');
     expectTrue(items.first.sizeKnown, '搜索项带 size，应当标成已知');
     expectTrue(items.first.modifiedTime != null, '搜索项带 mtim，时间不能为空');
+    // ★ 2026-11-29 报障：飞牛的结果行**没有修改时间**。根因是这里的时间是本地
+    //   DateTime，`toIso8601String()` 不带 Z 后缀，而 Swift 侧的
+    //   `Date.ISO8601FormatStyle` 只认带时区的写法 ⇒ 解析成 nil、整列时间消失。
+    expectTrue(items.first.modifiedTime!.isUtc,
+               '搜索项的时间必须是 UTC：ISO 字符串要带 Z，否则 Swift 侧解析不了');
   });
 
   await check('★ 一个卷失败不影响另一个卷，且要上报这次不完整', () async {

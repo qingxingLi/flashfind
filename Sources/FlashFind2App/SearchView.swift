@@ -66,7 +66,11 @@ struct SearchView: View {
                           showsHint: showsHint,
                           hintLines: SearchHintGuide.lines,
                           hintHeight: hintHeight,
-                          style: glassStyle)
+                          style: glassStyle,
+                          history: model.searchHistory.queries,
+                          applyHistory: { model.applySearchHistory($0) },
+                          removeHistory: { model.removeSearchHistoryItem($0) },
+                          clearHistory: { model.clearSearchHistory() })
     }
 
     /// 关键词已输入、但还没有可显示的结果、也没报错 —— 也就是「正在搜」。

@@ -392,19 +392,24 @@ final class DraftSessionTests: XCTestCase {
     ///
     /// 变异：给 `drainScopeMutations` 加回 timeout + `Task.sleep` 兜底，本条立刻红。
     func testDrainHasNoBlindTimeoutEscapeHatch() throws {
+        // ★ 2026-11-28：这两块状态机从 `NASSearchProvider` 抽进了 Core 的
+        //   `ScopeMutationGate` / `TeardownGate`（Provider 只剩转发），
+        //   所以「不许自造时限」这条断言跟着锁到它的新家 —— 锁的仍是行为，
+        //   不是某个函数留在哪个文件里。
         let path = String(describing: #filePath)
             .replacingOccurrences(of: "Tests/FlashFindCoreTests/DraftSessionTests.swift",
-                                  with: "Sources/FlashFindCore/NASSearchProvider.swift")
+                                  with: "Sources/FlashFindCore/ScopeGates.swift")
         let source = try String(contentsOfFile: path, encoding: .utf8)
-        let body = try XCTUnwrap(
-            braceBlock(after: "public func drainScopeMutations", in: source),
-            "找不到 drainScopeMutations 的实现")
-        XCTAssertFalse(body.contains("Task.sleep"),
-                       "收尾不许自造定时放行：那只是把「慢响应」这条真实路径继续当缺陷留着")
-        XCTAssertFalse(body.contains("timeout"),
-                       "收尾不许带自己的时限，只能等核心命令真正落定")
-        XCTAssertTrue(body.contains("withCheckedContinuation"),
-                      "必须挂在在途请求上等它真正落定")
+        for type in ["ScopeMutationGate", "TeardownGate"] {
+            let body = try XCTUnwrap(braceBlock(after: "class \(type)", in: source),
+                                     "找不到 \(type) 的实现")
+            XCTAssertFalse(body.contains("Task.sleep"),
+                           "\(type)：收尾不许自造定时放行：那只是把「慢响应」这条真实路径继续当缺陷留着")
+            XCTAssertFalse(body.contains("timeout"),
+                           "\(type)：收尾不许带自己的时限，只能等核心命令真正落定")
+            XCTAssertTrue(body.contains("withCheckedContinuation"),
+                          "\(type)：必须挂在在途请求上等它真正落定")
+        }
     }
 
     // MARK: - ④ 提交：绑定必须有结果，才轮到落盘

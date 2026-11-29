@@ -120,7 +120,7 @@ final class NASConnectionManagerTests: XCTestCase {
     }
 
     private func config(_ id: String, port: Int = 5001) -> NASSourceConfig {
-        NASSourceConfig(id: id, host: "192.168.1.96", port: port, username: "nasuser", scopes: ["/示例共享"])
+        NASSourceConfig(id: id, host: "192.168.1.96", port: port, username: "flashfind", scopes: ["/示例共享"])
     }
 
     /// 造一个「像 app 包」的资源目录：里面有核心可执行文件就行。

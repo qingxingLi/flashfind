@@ -26,8 +26,8 @@ import XCTest
 /// 以后谁想加字段，必须同时改这条用例——那正是让人停下来想一秒的地方。
 final class LocateResponseTests: XCTestCase {
 
-    private func makeResult(name: String = "年度汇总报告.xlsx",
-                            path: String = "供应商资料/年度汇总报告.xlsx",
+    private func makeResult(name: String = "2026年度质量报告.xlsx",
+                            path: String = "供应商资料/2026年度质量报告.xlsx",
                             sourceID: String = "src_nas_work",
                             kind: FileKind = .file,
                             score: Double = 0.87,
@@ -100,7 +100,7 @@ final class LocateResponseTests: XCTestCase {
 
     func testTheHitValuesAreCarriedVerbatim() throws {
         let id = try FileID.make(sourceID: "src_nas_work",
-                                 canonicalRelativePath: "供应商资料/年度汇总报告.xlsx")
+                                 canonicalRelativePath: "供应商资料/2026年度质量报告.xlsx")
         let response = makeResponse([try makeResult()])
         guard case .object(let fields) = response.payload(),
               case .array(let items)? = fields["results"],
@@ -108,8 +108,8 @@ final class LocateResponseTests: XCTestCase {
             return XCTFail("结果结构不对")
         }
         XCTAssertEqual(hit["file_id"], .string(id.value))
-        XCTAssertEqual(hit["name"], .string("年度汇总报告.xlsx"))
-        XCTAssertEqual(hit["relative_path"], .string("供应商资料/年度汇总报告.xlsx"))
+        XCTAssertEqual(hit["name"], .string("2026年度质量报告.xlsx"))
+        XCTAssertEqual(hit["relative_path"], .string("供应商资料/2026年度质量报告.xlsx"))
         XCTAssertEqual(hit["source_id"], .string("src_nas_work"))
         XCTAssertEqual(hit["kind"], .string("file"))
         XCTAssertEqual(hit["score"], .double(0.87))

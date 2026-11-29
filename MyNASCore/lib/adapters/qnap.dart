@@ -153,11 +153,13 @@ class _QnapFile {
   /// 上游: qnap/api/qnap_api.dart:665-675 —— 秒级 Unix 时间戳 → 本地时间的绝对时刻。
   static DateTime? _parseTime(dynamic value) {
     if (value == null) return null;
-    if (value is int) return DateTime.fromMillisecondsSinceEpoch(value * 1000);
+    // isUtc: true —— 理由见 fnos.dart 里 `_timeFromSeconds` 的注释：
+    // 不带时区的 ISO 字符串 Swift 侧解析不了，整列时间会消失。
+    if (value is int) return DateTime.fromMillisecondsSinceEpoch(value * 1000, isUtc: true);
     if (value is String) {
       final intValue = int.tryParse(value);
       if (intValue != null) {
-        return DateTime.fromMillisecondsSinceEpoch(intValue * 1000);
+        return DateTime.fromMillisecondsSinceEpoch(intValue * 1000, isUtc: true);
       }
     }
     return null;

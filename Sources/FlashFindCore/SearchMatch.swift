@@ -32,7 +32,7 @@ public enum SearchMatchGrade: Int, Comparable, Sendable, CaseIterable {
     case none = 0
     /// 文件名里没全命中，但完整路径里都出现了。
     case pathOnly = 1
-    /// 打错字了，但编辑距离在容忍范围内（`flshfind` → `nasuser`）。
+    /// 打错字了，但编辑距离在容忍范围内（`flshfind` → `flashfind`）。
     case typo = 2
     /// 按顺序命中，但**缺字符**（4 个字里中 3 个）——第 3 层「匹配字符多」的
     /// 下沿：命中率越高越靠前。

@@ -135,7 +135,7 @@ extension AppModel {
     /// 连用户在设置里排过的顺序、删掉的候选都是同一套。两处各列一遍，
     /// 迟早会有一边少了某个搜索根。
     var sidebarEntries: [SearchSidebar.Entry] {
-        SearchSidebar.entries(from: commandItems(for: .location))
+        tourDemoActive ? tourSidebarEntries : SearchSidebar.entries(from: commandItems(for: .location))
     }
 
     /// 当前位置限定在侧边栏里高亮哪一行（找不到为 nil —— 不假装选中「全部」）。

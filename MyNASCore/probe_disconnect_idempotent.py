@@ -30,7 +30,7 @@ import tempfile
 import time
 from pathlib import Path
 
-UNKNOWN_SOURCE = "0000BBBB-1111-4222-8333-000000000002"  # 一个从未 discover 过的 sourceID
+UNKNOWN_SOURCE = "E0610DE7-7616-4F47-AB79-14FCD1985E8F"  # 一个从未 discover 过的 sourceID
 
 
 def run_core(core: str, messages, wait_seconds: float = 3.0):

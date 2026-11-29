@@ -43,7 +43,7 @@ Future<void> _adminIsRecorded() async {
   // 这里确认字段真的被记录，而不是默认值碰巧为 true。
   final api = _api({'is_manager': false});
   await api.discover(Cancellation());
-  await api.login('nasuser', 'p', Cancellation());
+  await api.login('flashfind', 'p', Cancellation());
   await api.authorize(Cancellation());
   if (api.isManager != false) throw StateError('普通账号不应被标为管理员');
 }
@@ -51,7 +51,7 @@ Future<void> _adminIsRecorded() async {
 Future<void> _ordinaryAccountIsUnaffected() async {
   final api = _api({'is_manager': false});
   await api.discover(Cancellation());
-  await api.login('nasuser', 'p', Cancellation());
+  await api.login('flashfind', 'p', Cancellation());
   await api.authorize(Cancellation());
   if (!api.scopeReady) throw StateError('普通账号应当照常可用');
   if (api.isManager) throw StateError('普通账号不应被标为管理员');

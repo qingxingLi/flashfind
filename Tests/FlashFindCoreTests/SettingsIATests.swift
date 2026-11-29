@@ -65,7 +65,7 @@ final class SettingsIATests: XCTestCase {
     // MARK: - 来源行：正常不给按钮
 
     private func source(scopes: [String] = ["/示例共享文件夹", "/项目资料"],
-                        host: String = "192.0.2.96", username: String = "nasuser",
+                        host: String = "192.0.2.96", username: String = "flashfind",
                         enabled: Bool = true) -> NASSourceConfig {
         NASSourceConfig(name: "公司 NAS", vendor: .synology,
                         host: host, port: 5001, username: username, scopes: scopes, enabled: enabled)

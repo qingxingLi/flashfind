@@ -5,7 +5,7 @@
 //   1. 飞牛官方端点文档：`github.com/fnnas-labs/fnos-cli-skill`
 //      （`skills/fnos-cli/reference/` 下 file.md / oauth.md / user.md 等 17 个模块）
 //   2. 官方 CLI（`@fnnas-labs/fnos-cli` 0.5.1，MIT）的行为与二进制常量
-//   3. 2026-10-28 晚在本机对真实设备（nas.example.net，fnOS，uid 1000）的直连实测
+//   3. 2026-10-28 晚在本机对真实设备（fn.qingxing.icu，fnOS，uid 1000）的直连实测
 // 第 3 条是决定性的：所有端点的请求/响应形状都在那一轮里量过，不是推测。
 //
 // ── 实测出来的六条硬约束（每条都对应一个坑）─────────────────────────
@@ -1265,7 +1265,12 @@ class FnOSAdapter
 
   static DateTime? _timeFromSeconds(int? seconds) {
     if (seconds == null || seconds <= 0) return null;
-    return DateTime.fromMillisecondsSinceEpoch(seconds * 1000);
+    // ★ 必须 `isUtc: true`：Swift 侧用 `Date.ISO8601FormatStyle` 解析，
+    //   它**不接受没有时区的** `2026-09-30T12:34:39.000`（实测两种样式都返回 nil）。
+    //   本地 DateTime 的 `toIso8601String()` 正好不带 Z 后缀 —— 于是飞牛的每一行
+    //   都拿不到修改时间，界面上那枚时间就整列消失（2026-11-29 报障）。
+    //   时间本来来自 epoch 秒，标成 UTC 不会改变任何时刻。
+    return DateTime.fromMillisecondsSinceEpoch(seconds * 1000, isUtc: true);
   }
 
   /// 业务端点的响应恒为数组，取第一个元素（单包情形下就是唯一那个）。

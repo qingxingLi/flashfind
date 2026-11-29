@@ -12,7 +12,7 @@
 //   dart run MyNASCore/probe_fnos_open.dart start  <origin>   → 打授权地址
 //   dart run MyNASCore/probe_fnos_open.dart finish <origin> <授权码> → 换 token 并探
 //   dart run MyNASCore/probe_fnos_open.dart resume <origin>   → 用存量 refresh 续跑
-// 例：dart run MyNASCore/probe_fnos_open.dart start https://nas.example.net
+// 例：dart run MyNASCore/probe_fnos_open.dart start https://fn.qingxing.icu
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -25,7 +25,7 @@ const _stateFile = '/tmp/fnos_probe_state.json';
 Future<void> main(List<String> args) async {
   final mode = args.isNotEmpty ? args.first : '';
   if (mode == 'start') {
-    await _start(args.length > 1 ? args[1] : 'https://nas.example.net');
+    await _start(args.length > 1 ? args[1] : 'https://fn.qingxing.icu');
     return;
   }
   if (mode == 'finish') {
@@ -37,7 +37,7 @@ Future<void> main(List<String> args) async {
     return;
   }
   if (mode == 'shares') {
-    await _shares(args.length > 1 ? args[1] : 'https://nas.example.net');
+    await _shares(args.length > 1 ? args[1] : 'https://fn.qingxing.icu');
     return;
   }
   // ignore: avoid_print

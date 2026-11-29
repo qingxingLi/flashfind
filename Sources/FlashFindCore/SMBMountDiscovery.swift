@@ -48,8 +48,8 @@ public struct SMBMountCandidate: Identifiable, Hashable, Sendable {
     ///
     /// ## 为什么需要第二档（2026-10-29 真机报障）
     ///
-    /// 用户来源里填的是**域名**（`nas.example.com`），Finder 里挂的是
-    /// `smb://admin1@10.20.30.96/李青宇`。主机名永远对不上 ⇒ 旧实现一律当成
+    /// 用户来源里填的是**域名**（`oec.qingxing.icu`），Finder 里挂的是
+    /// `smb://admin1@192.168.0.96/李青宇`。主机名永远对不上 ⇒ 旧实现一律当成
     /// 「没挂载」，双击打开浏览器。用户：「群晖登陆域名还是打不开本地的 smb 连接」。
     ///
     /// ★ 域名与 IP 之间**没有可靠的换算**，不能拿 DNS 判同一性：同一台机器上实测，
@@ -123,8 +123,8 @@ public struct SMBMountCandidate: Identifiable, Hashable, Sendable {
     ///
     /// ## 第三档为什么群晖也要用（2026-11-03 真机报障）
     ///
-    /// 来源填的是 DDNS 域名（`nas.example.net`），访达里挂着
-    /// `//10.20.30.88/公司共享文档` —— **挂载表里根本没有账号段**
+    /// 来源填的是 DDNS 域名（`tianyihuaxialu.synology.me`），访达里挂着
+    /// `//192.168.0.88/天一集团共享文件夹` —— **挂载表里根本没有账号段**
     /// （macOS 把凭据存进钥匙串，`f_mntfromname` 只写 `//host/share`）。
     /// 旧判据第二档要求「共享名 + 账号相同」，于是「不知道账号」被当成「账号不同」
     /// ⇒ 返回空 ⇒ 双击打开网页。现场诊断：`rowTarget=smb`、

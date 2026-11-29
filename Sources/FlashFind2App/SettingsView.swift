@@ -208,6 +208,14 @@ struct SettingsView: View {
                 ShortcutSettingRow(model: model).settingsRow()
             }
 
+            SettingsCard("上手导览",
+                         footer: "六步演示：输入、换位置、筛类型、选择、钉住、关闭。"
+                               + "在真实界面上自动播放，数据是通用的音乐/视频，不会碰你的真实文件。") {
+                Button("重新观看上手导览") { TourRunner.shared.start(model: model) }
+                    .settingsRow()
+                    .accessibilityIdentifier("product-tour-replay")
+            }
+
             // 外观三选一，选了立即生效（`AppearanceController.set` 里直接应用）。
             //
             // 排版参考 macOS 系统设置「外观与语言」页：
@@ -330,6 +338,14 @@ struct SettingsView: View {
                 }
             }
 
+            SettingsCard("搜索内容",
+                         footer: "打开后，除了文件名，也在这台 Mac 的 Spotlight 索引里搜文件内容。"
+                               + "只影响本机，NAS 不参与；内容命中的结果会标「内容」，速度比只搜文件名慢。") {
+                Toggle("也搜索文件内容", isOn: contentSearchBinding)
+                    .settingsRow()
+                    .accessibilityIdentifier("content-search-toggle")
+            }
+
             SettingsCard("网络存储") {
                 if model.nasSources.isEmpty {
                     Text("还没有添加网络存储。")
@@ -378,6 +394,12 @@ struct SettingsView: View {
     /// （`LocalScopeChoice`）——首次启动引导要用同一套，两处各写一份必然分叉。
     private var localScope: LocalScopeChoice {
         LocalScopeChoice.resolve(localEnabled: model.localEnabled, mode: model.localSearchMode)
+    }
+
+    /// 「也搜索文件内容」。写回走 AppModel，由它落盘并灌给 provider。
+    private var contentSearchBinding: Binding<Bool> {
+        Binding(get: { model.includeContentSearch },
+                set: { model.setIncludeContentSearch($0) })
     }
 
     private var localScopeBinding: Binding<LocalScopeChoice> {
