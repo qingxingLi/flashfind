@@ -142,40 +142,34 @@ final class NASSearchPipelineTests:XCTestCase {
         XCTAssertTrue(old.isEmpty,"旧查询的迟到批次必须被丢掉")
         XCTAssertEqual(new.map(\.queryID),[second]);XCTAssertTrue(p.cancelled.contains(first));XCTAssertNotEqual(first,second)
     }
-    /// 防抖：连续输入 `o`→`od`→`odoo` 只应产生一次 NAS 查询，而本地来源每次都立即执行。
+    /// 远端只在"明确意图"下才搜（2026-12-01 用户定案，plan B）：
+    /// 打字阶段只搜本机，回车/换位置/筛类型才发远端请求，而且**立刻发、不防抖**。
     ///
-    /// 防抖**不是**为规避设备退化，而是避免无谓的远端请求：
-    /// 每敲一个字母都往 NAS 发一次查询，用户拿不到更多结果，设备却要多跑两轮。
-    @MainActor func testDebounceCollapsesRemoteCallsButKeepsLocalImmediate() async {
+    /// 改这里的原因：原来那个 600ms 防抖本身就是"比服务器网页慢"的主因——
+    /// 用户要的是服务器那种即打即查的手感，而不是"我们这边先等 0.6 秒"。
+    @MainActor func testTypingSearchesLocalOnlyAndRemoteWaitsForExplicitSearch() async {
         let local=ScriptProvider(.local),nas=ScriptProvider(nasFixtureSource)
         let c=SearchCoordinator(providers:[local,nas])
         var events=[ProviderEvent]()
-        c.searchDebounced("o") { events.append($0) }
-        try? await Task.sleep(nanoseconds:80_000_000)
-        // 本地不等防抖窗口就已经出结果。
-        XCTAssertFalse(events.filter { $0.sourceID=="local_mac" }.isEmpty)
-        let localAfterFirst = events.filter { $0.sourceID=="local_mac" }.count
-        c.searchDebounced("od") { events.append($0) }
-        c.searchDebounced("odoo") { events.append($0) }
-        try? await Task.sleep(nanoseconds:900_000_000)
-        // 本地每次输入都执行。
-        XCTAssertGreaterThan(events.filter { $0.sourceID=="local_mac" }.count, localAfterFirst)
-        // NAS 只在最后一次输入后触发一次。
+        // ① 打字：只搜本机
+        c.searchDebounced("o", rootLimit: nil, includeRemote: false, queryID: UUID()) { events.append($0) }
+        c.searchDebounced("od", rootLimit: nil, includeRemote: false, queryID: UUID()) { events.append($0) }
+        c.searchDebounced("odoo", rootLimit: nil, includeRemote: false, queryID: UUID()) { events.append($0) }
+        try? await Task.sleep(nanoseconds:200_000_000)
+        XCTAssertFalse(events.filter { $0.sourceID=="local_mac" }.isEmpty, "本机每次输入都要立即出结果")
+        XCTAssertEqual(events.filter { $0.sourceID==nasFixtureSource.id }.count, 0,
+                       "★ 打字阶段一个远端请求都不许发（这就是 plan B）")
+        XCTAssertEqual(nas.cancelled.count, 0, "没发出去的查询不该有取消记录")
+
+        // ② 回车：立刻发远端，不防抖
+        let startedAt = DispatchTime.now().uptimeNanoseconds
+        c.searchDebounced("odoo", rootLimit: nil, includeRemote: true, queryID: UUID()) { events.append($0) }
+        await waitUntil(0.6) { !events.filter { $0.sourceID==nasFixtureSource.id }.isEmpty }
+        let elapsed = Double(DispatchTime.now().uptimeNanoseconds - startedAt) / 1_000_000
         XCTAssertEqual(events.filter { $0.sourceID==nasFixtureSource.id }.count, 1)
-        // 被取代的旧查询要取消，但**只取消真正提交过的那一份**。
-        //
-        // 旧实现（P3 之前）在 `supersede` 里对全部 provider 无条件 cancel，
-        // 于是防抖窗口内被丢掉的那次输入也会产生一条取消记录 → 这里是 2。
-        // P3 改成按 owner 记「上一轮真正提交的 queryID」，变成 1——但那个 1 仍然
-        // 是**广播**：`o` 那一轮的 queryID 被发给 NAS，而 NAS 从头到尾没收到过
-        // 任何 search（它在 600 ms 防抖窗口内就被 `od` 取代了）。
-        //
-        // 现在取消只作用于 running / cancelling / queues 里**真实存在**的条目，
-        // 所以对 NAS 的取消是 **0**：这条 provider 上根本没有它的请求。
-        // 这不是退化——`provider.cancel` 不保证幂等，给一个从未发出的查询发取消
-        // 既没有意义，还会让「取消了几次」的诊断计数变脏。
-        XCTAssertEqual(nas.cancelled.count, 0)
+        XCTAssertLessThan(elapsed, 400, "回车必须立即出结果：不许再有 600ms 防抖")
     }
+
     /// 回车提交走 search()，必须立即发起，不等防抖窗口。
     @MainActor func testImmediateSearchSkipsDebounce() async {
         let nas=ScriptProvider(nasFixtureSource),c=SearchCoordinator(providers:[nas])

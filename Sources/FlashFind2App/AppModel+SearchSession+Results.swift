@@ -89,8 +89,17 @@ extension AppModel {
         //   `SearchWindowLift` 抬着（结果多、下方放不下），而下一行 `clearSearchSession()`
         //   会立刻把这一轮清掉、搜索框随即回到设定位置——按抬起来的位置当锚点，
         //   钉住的窗口正好落在搜索框**要回去的地方**，被它盖掉半截。
-        let anchor = SearchWindowRegistry.shared.homeFieldFrame?() ?? SearchWindowRegistry.shared.fieldFrame
+        // ★★ 2026-11-30（用户：「演示中钉住的位置不对」）：钉住窗必须出现在**用户正看着的
+        //   那块结果窗**上，而不是"搜索框之后要回去的位置"。
+        //   做法：① 先把此刻的位置认作新的 home（清空这一轮时搜索框就不用挪）；
+        //   ② 锚点用**当前位置**。这样钉住窗正好接替结果窗那块地方，
+        //   聚光灯所指的图钉位置与钉住窗落点也一致。
+        commitFieldPosition?()
+        // 钉住窗的落点 = **结果窗此刻所在的那块地方**（"这一批结果挪到桌面上"）。
+        let resultsFrame = SearchWindowRegistry.shared.resultsFrame
+        let anchor = SearchWindowRegistry.shared.fieldFrame
         guard PinnedResultsWindows.shared.present(snapshot, model: self, near: anchor) else { return }
+        if let resultsFrame { PinnedResultsWindows.shared.placeNewest(at: resultsFrame) }
         clearSearchSession()
         NotificationCenter.default.post(name: .focusFlashFindField, object: nil)
     }
@@ -116,7 +125,25 @@ extension AppModel {
         searchTask?.cancel(); spotlight?.cancel(); queryID = UUID()
         clearResults(); selected = nil; searching = false
     }
-    func changedQuery() {
+    /// - Parameter remote: 这一次要不要连远端一起搜。
+    ///   打字（`SearchView` 的 `onChange(of: query)`）走默认 false：**只搜本机**；
+    ///   回车、换位置、筛类型、点「重新搜索」这些明确意图传 true。
+    ///   依据：用户 2026-12-01 定案「远端搜索由服务器负责，输入阶段不打扰它」，
+    ///   同时去掉了原来那 600ms 防抖（那正是"比服务器网页慢"的主因）。
+    /// 搜索框里按回车：**还在等远端就先搜远端**，否则才是"打开选中项"。
+    ///
+    /// 这是 plan B 的落点（用户 2026-12-01）：「输入时不搜远端，回车才搜」。
+    /// 分开的理由：输入阶段只出本机结果，回车是明确的"去服务器找"的意图；
+    /// 远端结果回来后，回车恢复成"打开选中的那一条"。
+    func submitFromField() {
+        if remoteSearchPending {
+            changedQuery(remote: true)
+            return
+        }
+        openSelectedResult()
+    }
+
+    func changedQuery(remote: Bool = false) {
         // 一开始输入就把首次使用的键位提示收起——它只在「还没动手」时有用。
         dismissSearchHints()
         searchTask?.cancel(); spotlight?.cancel(); let id = UUID(); queryID = id
@@ -132,6 +159,18 @@ extension AppModel {
         // 所以行为一致。只选了类型没打关键词时，就只发类型词（看某类型的全部文件）。
         let searchText = tokenBar.searchText(keyword: query)
         if searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { clearResults(); selected = nil; searching = false; return }
+        if tourDemoActive {
+            // 导览：固定演示清单（音乐/视频/图片），绝不碰真实来源。
+            // 关键词不参与过滤（输入什么都有东西可点），类型过滤参与
+            //（那正是「只看某一种文件」要展示的效果）。
+            let family = SearchQueryParser.parse(tokenBar.fileType?.formatWord ?? "").extensions
+            setFixtureResults(TourDemo.results(matching: searchText,
+                                              fileType: family.isEmpty ? nil : TourDemoFileType(extensions: family)))
+            selected = results.first?.id
+            publishCurrent(text, searchScope, revision)
+            searching = false
+            return
+        }
         if AppEnvironment.isPreview {
             setFixtureResults(AppEnvironment.fixtures(for: query))
             selected = results.first?.id
@@ -200,7 +239,11 @@ extension AppModel {
             //
             // ★ `rootLimit` 一路带到底：它会让**设备侧**只扫那一个根，
             // 所以「减少检索时间」是真的，不是界面层过滤。
-            providerCoordinator?.searchDebounced(searchText,sources:requested,rootLimit:rootLimit,queryID:id) { [weak self] event in
+            remoteSearchPending = !remote && requested.contains { id in
+                self.nativeProviders.values.contains { $0.source.id == id && $0.source.type == .nas }
+            }
+            providerCoordinator?.searchDebounced(searchText,sources:requested,rootLimit:rootLimit,
+                                                 includeRemote: remote,queryID:id) { [weak self] event in
                 guard let self,self.queryID==id,self.contextRevision==revision else { return }
                 self.recordProviderEvent(event)
                 // ★ 合并与排序搬到 Core 的 `SearchResultMerge`：顺序、去重、
@@ -242,7 +285,7 @@ extension AppModel {
         masterSwitchIsExplicit = true
         preferences.set(true, forKey: NASMasterSwitch.storageKey)
         invalidate()
-        changedQuery()
+        changedQuery(remote: true)
     }
 
     func toggleNetwork() {
@@ -251,6 +294,6 @@ extension AppModel {
         masterSwitchIsExplicit = true
         preferences.set(enabled, forKey: NASMasterSwitch.storageKey)
         if enabled && !hasSelectedNASSource { status = nasSearchAvailabilityMessage }
-        invalidate(); changedQuery()
+        invalidate(); changedQuery(remote: true)
     }
 }

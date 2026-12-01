@@ -41,6 +41,10 @@ struct SearchHoverVeil: ViewModifier {
                                 specular
                                     .frame(width: SearchGlassVeil.radius * 2,
                                            height: SearchGlassVeil.radius * 2)
+                                    // ★ 先栅格成一张纹理再移动（2026-11-28）：
+                                    //   这是一团 440pt 的径向渐变，跟着指针每动一下就重画一次；
+                                    //   `drawingGroup` 之后指针跟随只剩一次位移合成。
+                                    .drawingGroup()
                                     .position(spot)
                             }
                         }

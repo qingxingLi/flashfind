@@ -1120,8 +1120,9 @@ final class AppLayerStructureTests: XCTestCase {
         // ★ 调用点：SearchView 必须真的把它接到「重跑当前关键词」。
         // 接到别的（比如只清结果、只刷新状态）都会让按钮名不副实。
         let view = codeOnly(try appSource("SearchView.swift"))
-        XCTAssertTrue(view.contains("research: model.changedQuery"),
-                      "SearchView 必须把 research 接到 model.changedQuery，否则按钮不会重跑当前关键词")
+        XCTAssertTrue(view.contains("research: { model.changedQuery(remote: true) }"),
+                      "★ SearchView 必须把 research 接到 model.changedQuery(remote: true)："
+                      + "「重新搜索」是明确意图，要连远端一起重跑（打字阶段只搜本机）")
     }
 
     /// ★ 第 1 步是三个入口：群晖 / OpenList / 附近的设备。
@@ -1890,12 +1891,22 @@ final class AppLayerStructureTests: XCTestCase {
                        "★★ 纵向夹取会静默把「下方放不下」改成「往上顶、压住搜索框」——那是本 bug 的成因")
         XCTAssertTrue(pinned.contains("clampedX("), "横向还是要夹，别钉到屏幕外")
 
-        // 锚点只认搜索框**用户设定的位置**：钉住那一刻它常被抬升着，
-        // 而钉住会立刻清空这一轮 ⇒ 按抬起的位置摆，正好落在它要回去的地方。
+        // 锚点与「回位」必须一起处理（2026-11-30 用户：「演示中钉住的位置不对」）：
+        // 钉住那一刻搜索框常被抬升着，而钉住会立刻清空这一轮 → 若锚点用抬升中的
+        // frame 又不拦住回位，钉住窗就会被回位的搜索框压住；反过来只用 home 当锚点，
+        // 钉住窗又会跑到用户没在看的地方。
+        //
+        // 现在的契约是**两条一起**：
+        //   ① 先把此刻的位置认作新 home（`commitFieldPosition?()`）——回位就没有位移；
+        //   ② 再用**当前位置**当锚点——钉住窗接替结果窗那一块，与聚光灯所指的图钉一致。
         let modelCode = try appModelCode()
         let pin = try XCTUnwrap(braceBlock(after: "func pinCurrentResults()", in: modelCode))
-        XCTAssertTrue(pin.contains("homeFieldFrame?()"),
-                      "★★ 锚点要用 home（设定位置）：用抬升中的 frame 会正好被回位的搜索框压住")
+        XCTAssertTrue(pin.contains("commitFieldPosition?()"),
+                      "★★ 钉住前必须先把当前位置认作 home，否则回位会把搜索框挪回旧位置")
+        XCTAssertTrue(pin.contains("SearchWindowRegistry.shared.fieldFrame"),
+                      "★★ 锚点要用**当前位置**：钉住窗要接替用户正看着的那块结果窗")
+        XCTAssertFalse(pin.contains("homeFieldFrame?()"),
+                       "锚点不许再只认旧 home：抬升之后它与屏幕上的实际位置差几百点")
     }
 
     /// 横向夹取选屏必须拿**整块窗口矩形**，不能只拿 x。
@@ -2637,7 +2648,7 @@ final class AppLayerStructureTests: XCTestCase {
 
         // 4. `changedQuery` 不再为命令模式短路：输入就是关键词。
         let code = try appModelCode()
-        guard let body = braceBlock(after: "func changedQuery()", in: code) else {
+        guard let body = braceBlock(after: "func changedQuery(remote: Bool = false)", in: code) else {
             return XCTFail("找不到 changedQuery")
         }
         XCTAssertFalse(body.contains("isCommandModeActive"),
@@ -2650,7 +2661,7 @@ final class AppLayerStructureTests: XCTestCase {
     /// 那就完全没实现「减少检索时间」这个承诺。
     func testSearchTargetFlowsIntoRequestPlanAndCoordinator() throws {
         let code = try appModelCode()
-        guard let body = braceBlock(after: "func changedQuery()", in: code) else {
+        guard let body = braceBlock(after: "func changedQuery(remote: Bool = false)", in: code) else {
             return XCTFail("找不到 changedQuery")
         }
         XCTAssertTrue(body.contains("target: tokenBar.location"),

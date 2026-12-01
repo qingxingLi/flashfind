@@ -442,9 +442,4 @@ public final class SearchScheduler {
     public func queuedOwners(sourceID: String) -> [SearchOwner] {
         (queues[sourceID] ?? []).map(\.owner)
     }
-
-    /// 某个来源在跑的 queryID 集合（0 或 1 个）。诊断用，断言「同来源不并发」。
-    public func activeQueryIDs(sourceID: String) -> [UUID] {
-        [running[sourceID]?.queryID, cancelling[sourceID]?.queryID].compactMap { $0 }
-    }
 }

@@ -95,6 +95,12 @@ public struct SearchResult: Identifiable, Hashable, Sendable {
         return false
     }
     public var canOpen = false
+    /// 这一行是**靠文件内容**命中的（文件名里没有任何一个查询词）。
+    ///
+    /// 只在「也搜索文件内容」打开时可能为 true；NAS 行永远是 false
+    /// （设备侧只按文件名过滤，客户端拿不到内容）。界面据此标一个「内容」角标 ——
+    /// 没有它，用户会觉得列表里混进了文件名毫无关系的行。
+    public var matchedContentOnly = false
     public var path: String { relativePath }
     public var fileType: String = "file"
     public var connectionID: String?

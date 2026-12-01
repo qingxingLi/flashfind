@@ -478,6 +478,35 @@ Future<void> main() async {
     _expect(page.fields['limit'] == '200', '分页 limit 仍应是 200，实际 ${page.fields['limit']}');
   });
 
+  // ★ 就绪快档（2026-11-28）：前两轮用半格间隔，之后回到固定网格。
+  //
+  // 锁的是「**绝不会比改动前更晚**」这条不变量，而不是某个绝对毫秒数 ——
+  // 后者只能靠计时的测试，正是本项目明令禁止的赌 sleep。判据是「时间点集合
+  // 必须是原来那片网格的超集」：多一个更早的点可以，推迟任何一个已有的点不行。
+  await _check('就绪轮询时间表：快档只插一个更早的点，不推迟任何原有网格点', () async {
+    final (core, _) = await _connected([
+      _page(total: 1, offset: 0, finished: true, files: const []),
+    ]);
+    // _connected 用 1ms 轮询：半格 = 500µs，前两轮 fast。
+    _expect(core.readinessFastPollInterval == const Duration(microseconds: 500),
+        '半格应为 pollInterval/2，实际 ${core.readinessFastPollInterval}');
+    _expect(core.readinessFastPollCount == 2,
+        '快档应恰好 2 次（1ms / 0.5ms），实际 ${core.readinessFastPollCount}');
+
+    var t = Duration.zero;
+    final offsets = <Duration>[];
+    for (var i = 0; i < 7; i++) {
+      offsets.add(t);
+      t += core.readinessPollDelay(i);
+    }
+    for (final grid in [1, 2, 3, 4, 5]) {
+      _expect(offsets.contains(Duration(milliseconds: grid)),
+          '原来的网格点 ${grid}ms 必须仍然存在，实际时间表 $offsets');
+    }
+    _expect(offsets.contains(const Duration(microseconds: 500)),
+        '快档应插入一个更早的点，实际时间表 $offsets');
+  });
+
   stdout.writeln('');
   stdout.writeln('通过 $_passed 项，失败 $_failed 项');
   if (_failed > 0) exitCode = 1;

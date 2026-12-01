@@ -98,12 +98,6 @@ public struct PinnedResults: Identifiable, Equatable, Sendable {
         return "\(count) 项"
     }
 
-    /// 当时限定的位置名；没限定位置时为 nil（此时不占位）。
-    public var locationSuffix: String? {
-        guard let locationTitle, !locationTitle.isEmpty else { return nil }
-        return locationTitle
-    }
-
     /// 这一批是不是空的。空的一批没有钉的意义——按钮会被置灰。
     public var isEmpty: Bool { rows.isEmpty }
 

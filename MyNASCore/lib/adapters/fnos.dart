@@ -1265,7 +1265,12 @@ class FnOSAdapter
 
   static DateTime? _timeFromSeconds(int? seconds) {
     if (seconds == null || seconds <= 0) return null;
-    return DateTime.fromMillisecondsSinceEpoch(seconds * 1000);
+    // ★ 必须 `isUtc: true`：Swift 侧用 `Date.ISO8601FormatStyle` 解析，
+    //   它**不接受没有时区的** `2026-09-30T12:34:39.000`（实测两种样式都返回 nil）。
+    //   本地 DateTime 的 `toIso8601String()` 正好不带 Z 后缀 —— 于是飞牛的每一行
+    //   都拿不到修改时间，界面上那枚时间就整列消失（2026-11-29 报障）。
+    //   时间本来来自 epoch 秒，标成 UTC 不会改变任何时刻。
+    return DateTime.fromMillisecondsSinceEpoch(seconds * 1000, isUtc: true);
   }
 
   /// 业务端点的响应恒为数组，取第一个元素（单包情形下就是唯一那个）。

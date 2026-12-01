@@ -60,13 +60,17 @@ struct SearchView: View {
     private var fieldModule: some View {
         SearchFieldModule(query: $model.query, focused: $focused,
                           searching: model.searching || pending,
-                          submit: model.openSelectedResult,
-                          research: model.changedQuery,
+                          submit: model.submitFromField,
+                          research: { model.changedQuery(remote: true) },
                           openSettings: openSettings,
                           showsHint: showsHint,
                           hintLines: SearchHintGuide.lines,
                           hintHeight: hintHeight,
-                          style: glassStyle)
+                          style: glassStyle,
+                          history: model.searchHistory.queries,
+                          applyHistory: { model.applySearchHistory($0) },
+                          removeHistory: { model.removeSearchHistoryItem($0) },
+                          clearHistory: { model.clearSearchHistory() })
     }
 
     /// 关键词已输入、但还没有可显示的结果、也没报错 —— 也就是「正在搜」。
@@ -135,7 +139,7 @@ struct SearchView: View {
                             //   不会因为点了另一个窗口就变 false，所以必须问窗口本身的状态。
                             resultsActive: resultsActive,
                             move: model.moveResultSelection,
-                            submit: { model.dismissSearchHints(); model.openSelectedResult() },
+                            submit: { model.dismissSearchHints(); model.submitFromField() },
                             reveal: { model.dismissSearchHints(); model.revealSelectedResult() },
                             quickLook: { model.dismissSearchHints(); model.quickLookSelectedResult() },
                             copyPath: { if let row = model.selectedResult { model.copy(row) } },

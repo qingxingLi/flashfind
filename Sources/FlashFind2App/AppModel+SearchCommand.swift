@@ -87,9 +87,9 @@ extension AppModel {
     ///   `query = keyword` 在非命令模式下会把用户的字清空，是一条真实报障。
     func applySearchTarget(_ target: SearchTarget) {
         tokenBar.setLocation(target)
-        // 位置变了 ⇒ 立刻重搜一次：用户已经明确说了「在哪儿搜」，
+        // 位置变了 ⇒ 立刻重搜一次（连远端）：用户已经明确说了「在哪儿搜」，
         // 等他再敲一个字才搜是白等。
-        changedQuery()
+        changedQuery(remote: true)
         // ★ 选中的来源此刻没连上 ⇒ **当场连**，别让用户自己去设置页点登录。
         //
         // 位置面板不再按「已连接」过滤候选（否则重启后一台 NAS 都看不见），
@@ -124,7 +124,7 @@ extension AppModel {
     ///   用户的字必须原样留着。
     func applyFileType(_ type: SearchFileTypeCatalog.FileType) {
         tokenBar.setFileType(type)
-        changedQuery()
+        changedQuery(remote: true)
     }
 
     // MARK: - 侧边栏与类型条（同一份限定的两种手势）
@@ -135,7 +135,7 @@ extension AppModel {
     /// 连用户在设置里排过的顺序、删掉的候选都是同一套。两处各列一遍，
     /// 迟早会有一边少了某个搜索根。
     var sidebarEntries: [SearchSidebar.Entry] {
-        SearchSidebar.entries(from: commandItems(for: .location))
+        tourDemoActive ? tourSidebarEntries : SearchSidebar.entries(from: commandItems(for: .location))
     }
 
     /// 当前位置限定在侧边栏里高亮哪一行（找不到为 nil —— 不假装选中「全部」）。
@@ -183,7 +183,7 @@ extension AppModel {
     func clearFileType() {
         guard tokenBar.hasFileType else { return }
         tokenBar.clear(.fileType)
-        changedQuery()
+        changedQuery(remote: true)
     }
 
     /// ★ 删除键：撤回最近设的那个限定。
@@ -198,6 +198,6 @@ extension AppModel {
     func deleteSearchToken() {
         guard let slot = tokenBar.slotToRemoveOnBackspace(keywordEmpty: keywordIsEmpty) else { return }
         tokenBar.clear(slot)
-        changedQuery()
+        changedQuery(remote: true)
     }
 }

@@ -89,6 +89,29 @@ class SynologyCore {
   /// 取 `1`：只多带一行，`total` 照样有，且在真实设备上验证过可用，
   /// 所以这不是一个新参数。
   static const int readinessLimit = 1;
+  /// 就绪轮询的「快档」间隔：固定间隔的一半。
+  ///
+  /// 为什么要快档：设备扫完的时间分布是「小目录 <150ms，大目录几秒」。固定
+  /// 500ms 轮询时，扫完到被发现的平均滞后 250ms；前两轮用 250ms 能把短搜索的
+  /// 滞后压到 125ms 以内 —— 而**时间点仍落在原来的网格上**（250+250=500），
+  /// 之后照旧 500ms，所以只会变早、绝不会变晚。
+  ///
+  /// 代价固定：一次搜索最多多一次请求。不做得更细（比如 100ms）是因为设备
+  /// 真在扫的时候（1~3s）那点粒度省不出时间，只是让 NAS 多干一次活。
+  Duration get readinessFastPollInterval => Duration(microseconds: pollInterval.inMicroseconds ~/ 2);
+  /// 快档用几次。
+  ///
+  /// 取 `pollInterval ~/ 快档间隔`（500ms → 2 次），不是随手拍的常数：这样快档
+  /// 跑完正好回到原来的固定网格，**任何时刻的轮询时间点都不会比改动前更晚**。
+  /// 换成 3 次的话累计 750ms，下一个网格点是 1000ms，中间就多出一个不会命中的
+  /// 空窗 —— 「优化」反而让某些扫描时长变慢。
+  int get readinessFastPollCount {
+    final unit = readinessFastPollInterval.inMicroseconds;
+    return unit <= 0 ? 0 : pollInterval.inMicroseconds ~/ unit;
+  }
+  /// 第 [index] 次就绪轮询前的等待。诊断与测试读这条时间表，真实等待也用它。
+  Duration readinessPollDelay(int index) =>
+      index < readinessFastPollCount ? readinessFastPollInterval : pollInterval;
   Lease? active;
   /// DSM 搜索任务的生命周期（start 之后的 stop / clean 与孤儿回收）。
   ///
@@ -234,8 +257,9 @@ class SynologyCore {
         if (status.ready) break;
         if (status.finished == false && readinessPoll < scanningPollLimit) {
           // 设备还在扫描：等。这是大目录的真实耗时，不是故障。
+          // 前两轮用半格（250ms），跑完正好回到 500ms 网格，见 readinessPollDelay。
           readinessPoll++;
-          await l.token.delay(pollInterval);
+          await l.token.delay(readinessPollDelay(readinessPoll - 1));
           continue;
         }
         // 确认未就绪：设备既没给 total，也没说还在算（或等够了还没算完）。

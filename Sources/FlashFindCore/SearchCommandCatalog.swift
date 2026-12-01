@@ -30,11 +30,6 @@ public enum SearchTarget: Hashable, Sendable {
         }
     }
 
-    /// 这次限定是否只搜本机。
-    public var isLocalOnly: Bool {
-        if case .local = self { return true }
-        return false
-    }
 }
 
 /// 「快捷方式」的两个来源：位置与文件类型。
@@ -283,10 +278,6 @@ public enum SearchCommandNumbering {
     /// ★ 面板一次画得下多少行由它推出来（见 `SearchCommandCatalog.maximumVisibleRows`）：
     /// 「能按到哪」与「能看见哪」必须是同一件事。
     public static let numberedLimit = 9
-
-    /// 可供用户选择的数字键。`0` 不在其中 —— 它固定归「打开设置」，
-    /// 让用户把 0 指给某个位置，就等于把兜底入口占掉。
-    public static var availableKeys: [Int] { Array(1...numberedLimit) }
 
     /// 候选用得着的全部编号（与 `items` 一一对应，没有编号的为 nil）。
     ///

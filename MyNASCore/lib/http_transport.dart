@@ -27,10 +27,25 @@ class Endpoint {
 class HttpTransport implements Transport {
   final Endpoint endpoint;
   final int maxResponseBytes;
+  /// 连接池跟着传输层活。一个来源一个传输层实例（harness 连接时建、断开时丢），
+  /// 所以复用到这里就是「复用同一台设备的连接」，不会跨来源串线。
+  ///
+  /// 以前每个请求都新建 HttpClient 再 force-close：一次 DSM 搜索要 6~30 次请求
+  /// （就绪轮询 + 分页），这些 TCP + TLS 握手全白花。
+  HttpClient? _pool;
   HttpTransport(this.endpoint,{this.maxResponseBytes=4*1024*1024});
+  HttpClient _client()=>_pool??=HttpClient(context:endpoint.securityContext)
+    // shortcut: 空闲 5s 即收（与 dio_compat 同口径）。一次搜索里的轮询间隔 500ms，
+    // 池一直热；隔久了重新握手一次，比落在设备已关掉的 keep-alive 连接上安全。
+    ..idleTimeout=const Duration(seconds:5);
   @override Future<Map<String,dynamic>> send(WireRequest r,Cancellation token) async {
-    token.check();final client=HttpClient(context:endpoint.securityContext);HttpClientRequest? request;
-    void abort(){request?.abort(CoreError(token.reason));client.close(force:true);}
+    token.check();final client=_client();HttpClientRequest? request;HttpClientResponse? response;var drained=false;
+    // 只 abort 这一个请求：共享池不能因为某个调用方取消就 force-close，
+    // 同一来源上还可能有别的在途请求（例如搜索期间列共享）。
+    void abort(){request?.abort(CoreError(token.reason));}
+    // 拿到了响应头却没读正文：这条连接不能还回池子，直接摘下来销毁。
+    // （abort 只在响应尚未完成时销毁连接，响应已到这一步它管不着。）
+    void discard(){response?.detachSocket().then((socket)=>socket.destroy(),onError:(Object _){});}
     token.listeners.add(abort);
     try {
       request=await client.openUrl(r.httpMethod,endpoint.apiURL(r.path));token.check();
@@ -41,12 +56,14 @@ class HttpTransport implements Transport {
       final synoToken=r.fields['SynoToken'];
       if(synoToken!=null&&synoToken.isNotEmpty)request.headers.set('X-Syno-Token',synoToken);
       request.add(utf8.encode(r.encodedBody));
-      final response=await request.close();token.check();
-      if(response.statusCode>=300&&response.statusCode<400)throw const CoreError('RedirectRejected');
-      if(response.statusCode==401||response.statusCode==403)throw CoreError('HttpDenied',httpStatus:response.statusCode);
-      if(response.statusCode!=200)throw CoreError('HttpFailure',httpStatus:response.statusCode);
+      final response0=await request.close();response=response0;token.check();
+      if(response0.statusCode>=300&&response0.statusCode<400){discard();throw const CoreError('RedirectRejected');}
+      if(response0.statusCode==401||response0.statusCode==403){discard();throw CoreError('HttpDenied',httpStatus:response0.statusCode);}
+      if(response0.statusCode!=200){discard();throw CoreError('HttpFailure',httpStatus:response0.statusCode);}
       final bytes=<int>[];
-      await for(final chunk in response){token.check();if(bytes.length+chunk.length>maxResponseBytes)throw const CoreError('ResponseTooLarge');bytes.addAll(chunk);}
+      await for(final chunk in response0){token.check();if(bytes.length+chunk.length>maxResponseBytes)throw const CoreError('ResponseTooLarge');bytes.addAll(chunk);}
+      // 正文读完才允许还池；没读完的连接一律拆掉（见 finally）。
+      drained=true;
       final Map<String,dynamic> parsed;
       try {parsed=object(jsonDecode(utf8.decode(bytes)));}catch(_){throw const CoreError('ProtocolViolation');}
       return parsed;
@@ -54,6 +71,7 @@ class HttpTransport implements Transport {
     on HandshakeException {throw const CoreError('TLSRejected');}
     on SocketException {token.check();throw const CoreError('NetworkFailure');}
     catch(_) {token.check();throw const CoreError('NetworkFailure');}
-    finally {token.listeners.remove(abort);client.close(force:true);}
+    // 不再关整个 client：池要留给下一个请求。只把这一次没读完的请求拆掉。
+    finally {token.listeners.remove(abort);if(!drained)request?.abort();}
   }
 }

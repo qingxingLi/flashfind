@@ -38,6 +38,12 @@ final class SearchWindowRegistry {
     ///   按「key window 的原点」摆的话会正好盖住搜索框（第一次跑就盖住了）。
     var fieldFrame: NSRect? { field?.frame }
 
+    /// 搜索框那块此刻是不是显示着（导览要据此判断用户是不是收起了面板）。
+    var fieldIsVisible: Bool { field?.isVisible ?? false }
+
+    /// 结果那一块窗口的 frame（导览的高亮要贴着它摆）。
+    var resultsFrame: NSRect? { results?.frame }
+
     /// 搜索框**用户设定的位置**（抬高、贴边那些临时位移都不算）。
     ///
     /// ★★ 钉住要用它、不能用 `fieldFrame`（2026-11-01 报障「钉住的内容钻到搜索框下方」）：
@@ -176,6 +182,8 @@ final class SearchPanelController {
         // 查询词恢复、键位提示、点击外部关闭的监视都在里面，少走一样就会出现
         // 「浮窗回来了但点外面关不掉」这种只在某条路径上坏掉的缺陷。
         model.showPanel = { [weak self] in self?.show() }
+        // 钉住时把"此刻的位置"认作新的 home（见 `commitFieldHome`）。
+        model.commitFieldPosition = { [weak self] in self?.commitFieldHome() }
         // 用户把搜索框拖到哪儿，「设定好的位置」就更新到哪儿。
         //
         // ★ 这一条**故意**不用 `Task { @MainActor in }`（本文件其余几条通知用的是它）：
@@ -464,12 +472,18 @@ final class SearchPanelController {
         //   按新 home 重算出来的正是用户最后放的位置。
         guard results.panel.isVisible else { restoreHome(); return }
         let home = homeOrigin ?? panel.frame.origin
+        // ★ plan 的输入必须是**搜索框此刻真正的位置**（2026-11-29）：
+        //   原来固定用 `homeOrigin`，而它只在「人手拖动」时更新；一旦有哪条路径没记上，
+        //   plan 就会按一个过时的位置算「放得下」，于是结果被摆到搜索框上方把它盖住
+        //   ——用户看到的就是「结果往上跑、搜索框不动」。
+        //   抬高中的那一轮仍要用 home 算（否则每次重排都会在抬高后的位置上再加一次）。
+        let base = fieldLift > 0 ? home : panel.frame.origin
         // ★★ `plan` 永远有解：放得下时 `lifted == 0`、结果照样贴在搜索框下面。
         //   2026-10-30 这里是 `guard let plan = … else { restoreHome(); return }`，
         //   于是「放得下」这条最常见的处境根本没摆结果窗 —— 用户装上 1.1.56 报
         //   「第一次打开的搜索结果不在搜索框下方了」，证据里 `resultsWindowOrigin`
         //   是 [0, 0]、`fieldLift` 是 0。别再让摆位有「只走一半」的分支。
-        let plan = SearchWindowLift.plan(field: NSRect(origin: home, size: panel.frame.size),
+        let plan = SearchWindowLift.plan(field: NSRect(origin: base, size: panel.frame.size),
                                          resultsHeight: results.panel.frame.height,
                                          gap: SearchModuleLayout.moduleGap,
                                          screen: screen)
@@ -479,7 +493,15 @@ final class SearchPanelController {
         var fieldFrame = panel.frame
         fieldFrame.origin.y = plan.fieldY
         if animated {
-            animate(panel, to: fieldFrame)
+            // ★ 结果窗是搜索框的 **child window**：搜索框动画期间它会被带着一起走，
+            //   而这里已经按最终位置给它设过 frame —— 两个位移叠加，结果就跑到屏幕上方
+            //   甚至出界（2026-11-29 报障「结果顶到最上方、搜索框不见了」）。
+            //   所以等搜索框动画落定之后，再按**当时的真实位置**无动画摆一次结果窗。
+            let relocating = plan.lifted > 0
+            animate(panel, to: fieldFrame) { [weak self] in
+                guard relocating else { return }
+                self?.layoutForResults(animated: false, allowDefer: false)
+            }
         } else {
             panel.setFrame(fieldFrame, display: false)
         }
@@ -494,17 +516,36 @@ final class SearchPanelController {
 
     /// 回到用户设定的位置（结果收起、切换筛选、收窗时）。
     private func restoreHome() {
-        guard fieldLift > 0 else { return }
-        snapHome()
+        guard fieldLift > 0, let home = homeOrigin else { return }
+        fieldLift = 0
+        // 面板还开着（比如用户清空了关键词）时，搜索框要**平滑**回到用户设定的位置：
+        // 整块位移可能有几百点，直接跳回去像被弹走。收窗那条路径不走这里。
+        if panel.isVisible, panel.frame.origin != home {
+            var frame = panel.frame
+            frame.origin = home
+            animate(panel, to: frame)
+        }
         if results.panel.isVisible {
             var resultsFrame = results.panel.frame
-            resultsFrame.origin = NSPoint(x: panel.frame.minX,
-                                          y: panel.frame.minY - SearchModuleLayout.moduleGap - resultsFrame.height)
+            resultsFrame.origin = NSPoint(x: home.x,
+                                          y: home.y - SearchModuleLayout.moduleGap - resultsFrame.height)
             results.place(resultsFrame, animated: true)
         }
     }
 
     /// 立刻回到原位（不带动画）：收窗时动画看不见，只会多一次无谓的绘制。
+    /// 把搜索框此刻的位置认作新的「用户设定位置」，并清掉"临时抬高"的账。
+    ///
+    /// 钉住时调用：紧接着 `clearSearchSession()` 会让结果窗收起，而
+    /// `layoutForResults` 一旦发现结果不可见就会 `restoreHome()` 把搜索框送回原位——
+    /// 钉住的窗口是按**当前位置**摆的，两者于是叠在一起（2026-11-30 报障
+    /// 「演示中钉住的位置不对」）。先认领位置，回位就没有位移可做。
+    private func commitFieldHome() {
+        guard panel.isVisible else { return }
+        homeOrigin = panel.frame.origin
+        fieldLift = 0
+    }
+
     private func snapHome() {
         guard let home = homeOrigin else { return }
         fieldLift = 0
@@ -542,13 +583,19 @@ final class SearchPanelController {
         (NSScreen.screens.first { $0.frame.intersects(frame) } ?? NSScreen.main)?.visibleFrame
     }
 
-    private func animate(_ window: NSWindow, to frame: NSRect) {
-        guard window.isVisible else { window.setFrame(frame, display: false); return }
+    private func animate(_ window: NSWindow, to frame: NSRect, completion: (() -> Void)? = nil) {
+        guard window.isVisible else { window.setFrame(frame, display: false); completion?(); return }
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.18
             context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            window.animator().setFrame(frame, display: true)
-        }
+            // ★ display: false —— 动画期间不要逐帧同步重绘。
+            //
+            // 这两块窗的内容全是 SwiftUI + 液态玻璃：`display: true` 会要求
+            // AppKit 在**每一个动画帧**上同步把整窗内容重画一遍（含玻璃的背景采样），
+            // 那正是「窗口一动就掉帧」的来源。层-backed 视图交给 CA 先插值，
+            // 动画结束做一次真正的布局即可。
+            window.animator().setFrame(frame, display: false)
+        } completionHandler: { completion?() }
     }
 
     /// 把键盘交回搜索框。
@@ -717,7 +764,8 @@ struct SearchPanelSizing: NSViewRepresentable {
                 NSAnimationContext.runAnimationGroup { context in
                     context.duration = 0.18
                     context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-                    panel.animator().setFrame(frame, display: true)
+                    // 同上：面板高度变化时逐帧同步重绘代价最高（玻璃要重采样背景）。
+                    panel.animator().setFrame(frame, display: false)
                 }
             } else {
                 panel.setFrame(frame, display: true)

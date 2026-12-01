@@ -52,6 +52,10 @@ final class AppModel: ObservableObject {
     @Published var resultsAreCurrent = false
     @Published var searching = false
     @Published var status = ""
+    /// 当前这串输入还没搜过远端（打字阶段只搜本机）。
+    ///
+    /// 回车时据此分流：还在等远端 ⇒ 先发远端搜索；已经搜过 ⇒ 回车是"打开选中项"。
+    var remoteSearchPending = false
     @Published var enabled = true
     /// 总开关是否被用户**显式**设置过（R01）。
     ///
@@ -68,11 +72,14 @@ final class AppModel: ObservableObject {
     /// ★ 2026-10-28 之后搜索框里**不再画**这排标签，状态仍由它持有：
     ///   侧边栏高亮、类型条选中、`SearchRequestPlan` 的收窄都读它。
     @Published var tokenBar: SearchTokenBar = .empty
-    /// 位置候选顺序（用户可在「设置 ▸ 搜索」里改）。
+    /// 位置候选顺序。
     ///
+    /// ★ **只读**（2026-11-28 标注）：设置里那一页已经删了，全仓库再没有任何地方
+    ///   写它 —— 只剩 `init` 里一次 `load(from:)`。值仍在生效（侧边栏按它排序、
+    ///   并按它藏掉用户当年删过的位置），所以不能删；但它已不是「用户可改的设置」，
+    ///   别照它去补保存路径。
     /// ★ 判定（怎么重排、什么情况回落到默认）全在 Core 的
     /// `SearchQuickPickSettings` / `SearchCommandArrangement`。
-    /// 这里只持有**当前值**并负责落盘 —— 与 `showExperimentalSources` 同一个套路。
     @Published private(set) var quickPick = SearchQuickPickSettings.empty
     /// 本机这一侧的来源（本机搜索方式、已挂载 SMB 共享、文件夹选择）。
     ///
@@ -143,6 +150,23 @@ final class AppModel: ObservableObject {
     var selectableVendors: [NASSourceConfig.Vendor] {
         ExperimentalSources.vendors(includingExperimental: showExperimentalSources)
     }
+    /// 最近搜索过的关键词（只存查询词，见 Core 的 `SearchHistory`）。
+    ///
+    /// 存主文件是因为 Swift 的 extension 不能含存储属性；动作在
+    /// `AppModel+SearchHistory.swift`。
+    @Published var searchHistory = SearchHistory()
+    /// 「也搜索文件内容」（仅本机）。落盘与生效都在 `AppModel+SearchHistory.swift`。
+    @Published var includeContentSearch = false
+    /// 上手导览演示态：为 true 时搜索只跑 `TourDemo` 的固定清单，
+    /// 侧边栏换成假位置——用户自己的文件与来源一个都不会出现。
+    var tourDemoActive = false
+    /// 把搜索框**此刻**的位置认作新的「用户设定位置」。
+    ///
+    /// 钉住时要用：钉住之后这一轮会被清空，而搜索框若正被抬高着，
+    /// 清空会把它送回原位，钉住的窗口就落在它要回去的地方（叠在一起）。
+    /// 由 `SearchPanelController` 在装配时注入。
+    var commitFieldPosition: (() -> Void)?
+
     func setShowExperimentalSources(_ value: Bool) {
         guard !AppEnvironment.isPreview || fixtureMode else { status = "UI 预览不修改真实设置"; return }
         showExperimentalSources = value
@@ -359,6 +383,10 @@ final class AppModel: ObservableObject {
         //   预览包与截图也要照它渲染（放到后面会被预览分支的 early return 跳过，
         //   于是「设置里排好了、预览里还是默认顺序」——那正是要拿预览排除的假象）。
         quickPick = SearchQuickPickSettings.load(from: self.preferences)
+        // 历史与「也搜索内容」同样是**用户配置**，跟着 preferences 一起读，
+        // 免得预览/early return 之后设置页显示成默认值。
+        searchHistory = SearchHistory.load(from: self.preferences)
+        includeContentSearch = ContentSearchPreference.load(from: self.preferences)
         self.credentialAccessAllowed = credentialAccessAllowed && !AppEnvironment.isPreview
         // ★ wizard 必须在下面任何捕获 self 的闭包之前构造好：
         // Swift 的初始化分析把「闭包捕获 self」也算作使用 self，

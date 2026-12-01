@@ -105,20 +105,6 @@ public enum AuthorityWire {
         public static let lastSeen = "last_seen"
     }
 
-    /// **请求**里那层非安全上下文的键名（Phase 7a）。
-    ///
-    /// ★ 为什么单独给一组键常量、而不是复用 `ResponseKey`：
-    /// 请求与响应是两种形状，共用一个枚举会让「加一个返回字段」看起来
-    /// 像是同时也加了一个入参。它们唯一真正的共同点只是「都在这一行 JSON 上」。
-    ///
-    /// ★ `context` 里**只放** History 标签，不放任何与安全有关的值——
-    /// 同 UID 进程可以伪造它（§5.2.2），所以里面任何字段都不许进判定。
-    public enum ContextKey {
-        public static let context = "context"
-        public static let sessionID = "session_id"
-        public static let agentID = "agent_id"
-    }
-
     // MARK: - 值
 
     /// 线上 JSON 值。用枚举而不是 `Any`：`Any` 不是 `Sendable`，也没法断言相等。

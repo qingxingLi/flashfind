@@ -74,89 +74,51 @@ import Foundation
 
     // MARK: - 改搜索范围的在途请求（取消/返回必须有确定的收束顺序）
 
-    /// 取消编辑前需等待在途范围变更落定，才能判断是否回滚。
-    private var scopeMutationDepth = 0
-    /// 等「在途请求落定」的调用方（取消 / 返回 / 切换来源）。
-    private var scopeMutationWaiters: [CheckedContinuation<Void, Never>] = []
-    /// 防止迟到的范围变更覆盖之后发起的保存。
-    private var scopeMutationSequence = 0
+    /// 在途范围变更的闸门。状态机本体在 Core 的 `ScopeMutationGate`（可单测），
+    /// 这里只转发 —— Provider 不再自己管 depth / sequence / 等待者数组。
+    private let scopeMutations = ScopeMutationGate()
 
     /// 是否仍有范围变更在途。
-    public var hasScopeMutationInFlight: Bool { scopeMutationDepth > 0 }
+    public var hasScopeMutationInFlight: Bool { scopeMutations.isPending }
     /// 等待范围变更完成的调用方数量。
-    public var scopeMutationWaiterCount: Int { scopeMutationWaiters.count }
+    public var scopeMutationWaiterCount: Int { scopeMutations.waiterCount }
 
     /// 等待范围变更落定再决定回滚；请求自身有超时，收尾不另设短时限。
-    public func drainScopeMutations() async {
-        guard scopeMutationDepth > 0 else { return }
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            scopeMutationWaiters.append(continuation)
-        }
-    }
+    public func drainScopeMutations() async { await scopeMutations.drain() }
 
     /// 记录收尾开始时的序号，防止旧回滚覆盖后续保存。
     @discardableResult
-    public func beginScopeTeardown() -> Int { scopeMutationSequence }
+    public func beginScopeTeardown() -> Int { scopeMutations.sequence }
 
     /// 从 `beginScopeTeardown()` 那个时刻之后，是否又有人发起了新的改范围请求。
-    public func hasScopeMutationNewer(than ticket: Int) -> Bool { scopeMutationSequence > ticket }
+    public func hasScopeMutationNewer(than ticket: Int) -> Bool { scopeMutations.sequence > ticket }
 
     // MARK: - 收尾边界（取消/返回 与 下一草稿 之间必须有先后）
 
     /// 一次「取消 / 返回 / 切换来源」的收尾正挂着，还没落定。
-    private var teardownPending = false
-    private var teardownWaiters: [CheckedContinuation<Void, Never>] = []
+    private let teardown = TeardownGate()
 
     /// 下一草稿借用会话前须等待未完成的收尾。
-    public var hasPendingTeardown: Bool { teardownPending }
+    public var hasPendingTeardown: Bool { teardown.isPending }
     /// 供调用方和测试观察下一草稿是否已开始等待。
-    public var hasTeardownWaiters: Bool { !teardownWaiters.isEmpty }
+    public var hasTeardownWaiters: Bool { teardown.hasWaiters }
 
     /// 同步认领收尾，避免异步任务迟到后覆盖新一轮编辑。
     @discardableResult
     public func beginTeardown() -> Int {
-        teardownPending = true
-        return scopeMutationSequence
+        teardown.begin()
+        return scopeMutations.sequence
     }
 
     /// 收尾落定（无论成功回滚、如实失败还是让位）。
-    public func endTeardown() {
-        teardownPending = false
-        let waiters = teardownWaiters
-        guard !waiters.isEmpty else { return }
-        teardownWaiters.removeAll()
-        for waiter in waiters { waiter.resume() }
-    }
+    public func endTeardown() { teardown.end() }
 
     /// 等收尾真正完成后再借用会话，不另设短时限。
-    public func drainTeardown() async {
-        guard teardownPending else { return }
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            teardownWaiters.append(continuation)
-        }
-    }
+    public func drainTeardown() async { await teardown.drain() }
 
     @discardableResult
-    private func beginScopeMutation() -> Int {
-        scopeMutationSequence += 1
-        scopeMutationDepth += 1
-        return scopeMutationSequence
-    }
-
-    private func endScopeMutation() {
-        scopeMutationDepth = max(0, scopeMutationDepth - 1)
-        guard scopeMutationDepth == 0 else { return }
-        resumeScopeMutationWaiters()
-    }
-
-    /// 唤醒所有等待者。**先清空再逐个 resume**：同一条 continuation
-    /// 被 resume 两次会直接崩，所以「取出 → 清空 → resume」必须是原子的。
-    private func resumeScopeMutationWaiters() {
-        let waiters = scopeMutationWaiters
-        guard !waiters.isEmpty else { return }
-        scopeMutationWaiters.removeAll()
-        for waiter in waiters { waiter.resume() }
-    }
+    private func beginScopeMutation() -> Int { scopeMutations.begin() }
+    private func endScopeMutation() { scopeMutations.end() }
 
     public var onConnectionEvent: (([String: Any]) -> Void)?
     /// 由持有凭据的上层重连，Provider 不保存密码。
@@ -477,7 +439,7 @@ import Foundation
         guard epoch == sessionEpoch else { return false }
         // ★ 这次应答已经不是最新发起的那次（用户在它飞的时候又发了一次）：
         //   范围归后发起的那次，这条不改 `config.scopes`，否则旧值会盖掉新值。
-        guard sequence == scopeMutationSequence else { return true }
+        guard sequence == scopeMutations.sequence else { return true }
         // 显式绑定范围 = 重新连接流程的一部分，解除断开闸门（见 `sessionClosed`）。
         // 自动重连路径同样不得解闸。
         if !autoReconnectInFlight { sessionClosed = false }

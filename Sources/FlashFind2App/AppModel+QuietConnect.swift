@@ -456,7 +456,7 @@ extension AppModel {
             // 表现就是「连上了，但列表还空着」。
             // 开机自动连接时 `query` 通常为空，`changedQuery` 会在第一行早退，
             // 不存在多搜一次的问题。
-            changedQuery()
+            changedQuery(remote: true)
             return true
         } catch {
             // 断开之后迟到的失败：来源已经离线，把意图作废的事实交回宿主，

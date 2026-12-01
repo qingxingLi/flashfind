@@ -205,7 +205,11 @@ final class LocalFolderModeWiringTests: XCTestCase {
         guard let block = braceBlock(after: "private func searchWithSpotlight(", in: code) else {
             return XCTFail("找不到 searchWithSpotlight，下面的断言会假绿")
         }
-        XCTAssertTrue(block.contains("provider.search(parsed.keywords, extensions: parsed.extensions)"),
+        // ★ 2026-11-28：这条只锁「关键词与格式」这两个**按次传参**的内容，
+        //   不再锁整行签名的结尾 —— 「也搜索文件内容」是 provider 上的**用户偏好**，
+        //   和 `folders` 不是一类东西（它不影响 searchScopes 的宽窄）。
+        //   真正要防的仍然是下面那条：这一分支不许读 `folders`。
+        XCTAssertTrue(block.contains("provider.search(parsed.keywords, extensions: parsed.extensions"),
                       "整台 Mac 那一路要按「只给关键词与格式」调 Spotlight")
         XCTAssertFalse(block.contains("folders"),
                        "★ 整台 Mac 分支不许读 folders：残留的旧文件夹会把 searchScopes 缩小，界面写着全盘却只搜几个目录")

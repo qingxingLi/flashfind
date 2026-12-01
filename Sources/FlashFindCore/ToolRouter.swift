@@ -125,8 +125,6 @@ public struct AuthorityRequest: Equatable, Sendable {
 
     public var tool: String { call.toolName }
 
-    /// 真正生效的条数（`truncated == true` 时返回体要带 `truncated`）。
-    public var appliedLimit: LimitApplication? { call.limit }
 }
 
 // MARK: - 失败：对外错误码在这里定，JSON-RPC 的错误号不在这里

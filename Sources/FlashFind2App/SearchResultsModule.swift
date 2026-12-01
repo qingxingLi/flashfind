@@ -40,6 +40,8 @@ struct SearchResultsModule: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// 遮罩当前的中心（第几行，可为小数）。**动画的中间值也在这里**，
     /// 因此每一行的缩放能跟着它逐帧变——这是「滑过去」和「瞬移」的区别。
+    /// 列表此刻是不是在滚动（来自 `ScrollActivityObserver`）。
+    @State private var listIsScrolling = false
     @State private var lensPosition: CGFloat = 0
     @State private var lensVisible = false
     /// 指针停在哪一行。只有它能改遮罩位置（键盘选中项只做兜底）。
@@ -199,24 +201,37 @@ struct SearchResultsModule: View {
                     // 缩放（`searchLensMagnification`）负责「字变大变小」，
                     // 玻璃本身负责折射与高光，两件事各管一半。
                     if style == .glass {
-                        SearchGlassLens()
-                            .frame(maxWidth: .infinity)
-                            .frame(height: SearchLayout.rowHeight - 6)
-                            .padding(.horizontal, SearchModuleLayout.rowLensInset)
-                            .offset(y: lensPosition * SearchLayout.rowHeight + 3)
-                            .opacity(lensVisible ? 1 : 0)
-                            .allowsHitTesting(false)
-                            .accessibilityHidden(true)
+                        // ★ 滚动中换成纯色块（2026-11-29「下拉滑动掉帧」）：
+                        //   玻璃遮罩盖在**正在滚动**的内容上，每一帧都要重新采样背景
+                        //   做折射 —— 那是滚动时最贵的一环，而滚动时用户根本看不清折射。
+                        //   滚动一停 150ms 自动换回玻璃（见 `ScrollActivityObserver`）。
+                        Group {
+                            if listIsScrolling { SearchGlassLensScrollFallback() } else { SearchGlassLens() }
+                        }
+                        .frame(maxWidth: .infinity)
+                        .frame(height: SearchLayout.rowHeight - 6)
+                        .padding(.horizontal, SearchModuleLayout.rowLensInset)
+                        .offset(y: lensPosition * SearchLayout.rowHeight + 3)
+                        .opacity(lensVisible ? 1 : 0)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
                     }
+                    // 同一次渲染里所有行共用这一个 `now`：每行各调 `Date()`
+                    // 会让同一屏出现「3 天前 / 4 天前」并排。
+                    let rowNow = Date()
                     LazyVStack(spacing: 0) {
                         ForEach(Array(visibleResults.enumerated()), id: \.element.id) { index, result in
-                            resultRow(result, index: index)
+                            resultRow(result, index: index, now: rowNow)
                         }
                     }
                 }
                 .padding(.vertical, 6)
             }
             .opacity(model.canUseDisplayedResults || !hasQuery ? 1 : 0.55)
+            .background(ScrollActivityObserver { scrolling in
+                // 只接受状态翻转，避免每帧都写 @State（写一次就要重算一次 body）。
+                if listIsScrolling != scrolling { listIsScrolling = scrolling }
+            }.frame(width: 0, height: 0))
             .onHover { inside in
                 pointerInList = inside
                 guard !inside else { return }
@@ -231,17 +246,18 @@ struct SearchResultsModule: View {
         }
     }
 
-    private func resultRow(_ result: SearchResult, index: Int) -> some View {
+    private func resultRow(_ result: SearchResult, index: Int, now: Date) -> some View {
         SearchResultRow(result: result,
                         isSelected: model.selected == result.id,
                         style: style,
                         isHovered: hoveredResultID == result.id,
                         lensPosition: lensPosition,
                         lensRow: index,
-                        lensActive: style == .glass && lensVisible && !reduceMotion,
+                        lensActive: style == .glass && lensVisible && !reduceMotion && !listIsScrolling,
                         // 染色只看遮罩「在不在」，不看「许不许动」：
                         // 开了「减少动态效果」时字照样该变蓝，只是不跟手（见 Row 的注释）。
-                        lensPresence: style == .glass && lensVisible ? 1 : 0)
+                        lensPresence: style == .glass && lensVisible ? 1 : 0,
+                        ageText: ResultAgeText.relative(modified: result.modifiedDate, now: now))
             .id(result.id)
             .contentShape(Rectangle())
             .disabled(!model.canUseDisplayedResults)
@@ -364,10 +380,41 @@ struct SearchResultsModule: View {
             // ★ 文案在 Core（`SearchEmptyHint`）：位置一换，说的就不是同一句话。
             //   侧边栏选了「公司 nas」时只说「试试更短的关键词」是不够的——
             //   用户要知道**是这个位置里没有**，并且有一条「换回全部」的出路。
-            SearchStateView(symbol: "doc.text.magnifyingglass",
-                            title: SearchEmptyHint.title(query: model.query),
-                            detail: SearchEmptyHint.detail(locationTitle: model.limitedLocationTitle))
+            //
+            // ★ 2026-11-28：那条出路由**一句话**变成**按钮**。零结果是流失最快的
+            //   一屏，只写「换回全部位置」等于要用户自己去侧边栏找；点一下就该生效。
+            //   显示哪几枚也由 Core 定（`SearchEmptyHint.actions`），
+            //   没有限定就不摆按钮——点了没反应的按钮比不摆更糟。
+            let actions = SearchEmptyHint.actions(hasFileType: model.tokenBar.hasFileType,
+                                                 hasLocation: model.tokenBar.hasLocation)
+            VStack(alignment: .leading, spacing: 0) {
+                SearchStateView(symbol: "doc.text.magnifyingglass",
+                                title: SearchEmptyHint.title(query: model.query),
+                                detail: SearchEmptyHint.detail(locationTitle: model.limitedLocationTitle))
+                if !actions.isEmpty {
+                    HStack(spacing: 8) {
+                        ForEach(actions) { action in
+                            Button(action.title) { applyEmptyStateAction(action) }
+                                .controlSize(.small)
+                        }
+                    }
+                    // 与上面几处「打开搜索来源设置」同一个缩进（图标列宽 + 间距）。
+                    .padding(.leading, 53).padding(.bottom, 12)
+                }
+            }
         }
+    }
+
+    /// 零结果时那几枚「放宽条件」的按钮。
+    ///
+    /// 撤限定**必须重搜**：只改状态不重搜，用户会看到提示还在、结果还是空的，
+    /// 以为按钮没生效。
+    private func applyEmptyStateAction(_ action: SearchEmptyHint.Action) {
+        switch action {
+        case .clearFileType: model.tokenBar.clear(.fileType)
+        case .widenLocation: model.tokenBar.clear(.location)
+        }
+        model.changedQuery()
     }
 
     private var searchIsEnabled: Bool {
@@ -417,5 +464,42 @@ struct SearchResultsModule: View {
             }
         }
         #endif
+    }
+}
+
+/// 观察「这条列表是不是在滚动」，滚动结束 150ms 后报 false。
+///
+/// 为什么不用 SwiftUI 的滚动几何：`onScrollGeometryChange` 要 macOS 15+，
+/// 而本包部署目标是 13。`NSScrollView` 的 `boundsDidChange` 全版本都有，
+/// 而且只在真的滚动时触发。
+private struct ScrollActivityObserver: NSViewRepresentable {
+    let onChange: (Bool) -> Void
+
+    final class Coordinator {
+        var observer: NSObjectProtocol?
+        var idle: DispatchWorkItem?
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeNSView(context: Context) -> NSView { NSView() }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        // 挂载当拍还没有 `enclosingScrollView`，等布局完成再装。
+        DispatchQueue.main.async { [weak view] in
+            guard let view, context.coordinator.observer == nil,
+                  let scrollView = view.enclosingScrollView else { return }
+            let coordinator = context.coordinator
+            coordinator.observer = NotificationCenter.default.addObserver(
+                forName: NSView.boundsDidChangeNotification,
+                object: scrollView.contentView, queue: .main) { _ in
+                    MainActor.assumeIsolated {
+                        onChange(true)
+                        coordinator.idle?.cancel()
+                        let idle = DispatchWorkItem { onChange(false) }
+                        coordinator.idle = idle
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: idle)
+                    }
+                }
+        }
     }
 }

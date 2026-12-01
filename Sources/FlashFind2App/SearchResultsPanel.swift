@@ -28,6 +28,8 @@ struct SearchResultsPanelView: View {
     /// ★ 1.1.68：可见性**真翻转**时通知协调者同步 AppKit 父子窗口关系。
     /// 只在 `if changed` 里发，拖动期间 SwiftUI 反复重算 body 不会每帧触发。
     let onVisibilityChanged: (Bool) -> Void
+    /// 即将显示：交给窗口控制器记「刚上屏，这次摆位不要动画」。
+    let onWillShow: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -101,7 +103,8 @@ struct SearchResultsPanelView: View {
         .background(SearchPanelSizing(height: contentModuleHeight, animate: !reduceMotion).frame(width: 0, height: 0))
         .background(SearchResultsPanelVisibility(visible: isVisible,
                                                 onLayoutNeeded: onLayoutNeeded,
-                                                onVisibilityChanged: onVisibilityChanged)
+                                                onVisibilityChanged: onVisibilityChanged,
+                                                onWillShow: onWillShow)
             .frame(width: 0, height: 0))
     }
 
@@ -122,6 +125,8 @@ private struct SearchResultsPanelVisibility: NSViewRepresentable {
     let visible: Bool
     let onLayoutNeeded: () -> Void
     let onVisibilityChanged: (Bool) -> Void
+    /// 即将显示：让窗口控制器记下「刚上屏，这次摆位不要动画」。
+    let onWillShow: () -> Void
 
     /// ★★ 2026-11-08：原来**每次** `updateNSView` 都无条件 `onLayoutNeeded()`。
     ///   SwiftUI 在拖动期间会反复重算 body，于是每帧都排一次 `layoutForResults()`
@@ -142,6 +147,7 @@ private struct SearchResultsPanelVisibility: NSViewRepresentable {
         DispatchQueue.main.async {
             guard let panel = view.window as? NSPanel else { return }
             if visible {
+                onWillShow()
                 panel.orderFront(nil)
             } else if panel.isVisible {
                 panel.orderOut(nil)
@@ -183,6 +189,14 @@ final class SearchResultsPanelController {
     ///   「用户拖过」，之后的自动摆位全部停摆（首屏就把结果钉死在错误位置）。
     ///   现在用动画的 `completionHandler` 收尾，覆盖整段动画。
     private var isPlacing = false
+    /// 这块窗有没有被摆过一次（初始 frame 在 (0,0)，见 `place`）。
+    private var hasPlacedOnce = false
+    /// 窗口刚刚从「不在屏上」变成「在屏上」。
+    ///
+    /// ★ 这是「搜索框被拖走之后，结果从上一次的位置飞过来」的直接判据：
+    ///   拖动期间结果窗可能被收起，再显示时它还停在上一次的位置；
+    ///   若接着走 0.18s 动画，看起来就是从旧位置飞过来。刚上屏那一次一律不做动画。
+    private var justAppeared = false
     /// 这一轮用户亲手拖过没有。
     ///
     /// ★ 2026-11-08 起它**不再**是「停止自动摆位」的理由：联动语义下拖这块窗会把
@@ -230,6 +244,9 @@ final class SearchResultsPanelController {
             self?.onLayoutNeeded?()
         }, onVisibilityChanged: { [weak self] visible in
             self?.onVisibilityChanged?(visible)
+        }, onWillShow: { [weak self] in
+            // 窗口即将显示：紧接着的那次摆位不做动画（位置可能还是上一次的）。
+            self?.justAppeared = true
         }))
         host.wantsLayer = true
         host.layer?.backgroundColor = NSColor.clear.cgColor
@@ -261,7 +278,7 @@ final class SearchResultsPanelController {
     /// 重复调用没有副作用。
     func refreshVisibility(hasContent: Bool) {
         if hasContent {
-            panel.orderFront(nil)
+            show()
         } else {
             hide()
         }
@@ -276,12 +293,31 @@ final class SearchResultsPanelController {
     ///   只对 y 的话它会贴在屏幕**左下角**，看起来像「结果跑到别处去了」。
     func place(_ frame: NSRect, animated: Bool) {
         guard frame != panel.frame else { return }
+        // ★ 起点离目标太远就**不做动画**（2026-11-29 两次报障）：
+        //   ① 首次摆位：这块窗刚 new 出来，初始 frame 在 (0,0) → 从屏幕左下角飞过来；
+        //   ② 搜索框被拖走之后再出结果：窗里存的还是**上一次**的位置 → 从上一次的位置飞过来。
+        //   这两种都不是"平滑移动"，用户要的是"直接出现在该在的地方"。
+        //   只有小范围位移（结果窗被抬高、结果增减导致的高度变化）才值得那 0.18s。
+        //
+        //   距离判据而不是"是否首次/是否可见"：结果窗是搜索框的 child window，
+        //   拖动搜索框时 WindowServer 会把它一起带走，所以「真正需要动画」的时候
+        //   起点与目标的距离本来就很小；距离大 ⇔ 位置是陈旧的。
+        let jump = hypot(frame.origin.x - panel.frame.origin.x,
+                         frame.origin.y - panel.frame.origin.y)
+        let tooFarToAnimate = jump > 120
+        let appeared = justAppeared
+        justAppeared = false
+        let firstPlacement = !hasPlacedOnce
+        hasPlacedOnce = true
         isPlacing = true
-        if animated && panel.isVisible {
+        if animated && !firstPlacement && !tooFarToAnimate && !appeared && panel.isVisible {
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = 0.18
                 context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-                panel.animator().setFrame(frame, display: true)
+                // ★ display: false（2026-11-28）：结果窗动的往往是位置 + 高度，
+                // 逐帧同步重绘这块玻璃内容会让「换位置/展开」明显掉帧。
+                // 层-backed 视图由 CA 插值，动画结束再落地。
+                panel.animator().setFrame(frame, display: false)
             } completionHandler: { [weak self] in
                 Task { @MainActor in self?.isPlacing = false }
             }
@@ -293,6 +329,8 @@ final class SearchResultsPanelController {
 
     func show() {
         guard !panel.isVisible else { return }
+        // 刚上屏：紧接着的那次摆位不做动画（它可能还停在上一次的位置）。
+        justAppeared = true
         panel.orderFront(nil)
     }
 

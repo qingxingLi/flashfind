@@ -241,6 +241,14 @@ class Dio {
       allowInsecureHTTP = false,
       maxResponseBytes = 8 * 1024 * 1024;
 
+  /// 连接池跟着 Dio 实例活（一个来源一个实例，见 `createBrandAdapter`）。
+  ///
+  /// 以前每个请求都新建 HttpClient 再 force-close，等于每次 API 调用重做一遍
+  /// TCP + TLS 握手；WebDAV 列目录 / 搜索动辄十几次请求，这笔开销是纯浪费。
+  HttpClient? _pool;
+  HttpClient _client() => _pool ??= HttpClient()
+    ..idleTimeout = const Duration(seconds: 5);
+
   /// 兼容上游写法：`_dio.options.baseUrl`。
   String get baseUrl => options.baseUrl;
 
@@ -305,14 +313,17 @@ class Dio {
     final token = cancellation;
 
     token?.check();
-    final client = HttpClient();
+    final client = _client();
+    // shortcut: 同一来源的 connectTimeout 是常量（BaseOptions），共享池上按请求
+    // 重设同值即可；真出现逐请求不同超时时要改成按超时分池。
     client.connectionTimeout = resolved.connectTimeout;
-    client.idleTimeout = const Duration(seconds: 5);
     HttpClientRequest? httpRequest;
+    var drained = false;
 
+    // 只 abort 这一个请求：共享池不能被单个调用方的取消 force-close 掉，
+    // 那会连带掐断同来源上正在进行的其它请求。
     void abort() {
       httpRequest?.abort();
-      client.close(force: true);
     }
 
     token?.listeners.add(abort);
@@ -364,6 +375,7 @@ class Dio {
       if (!accepts(status)) {
         // 读掉一点正文便于诊断，但绝不整包吞下错误页。
         await streamed.drain<void>().catchError((_) {});
+        drained = true;
         final response = Response<T>(
           data: null,
           statusCode: status,
@@ -383,6 +395,7 @@ class Dio {
         '读取响应超时',
         abort,
       );
+      drained = true;
       return Response<T>(
         data: data,
         statusCode: status,
@@ -432,7 +445,9 @@ class Dio {
       );
     } finally {
       token?.listeners.remove(abort);
-      client.close(force: true);
+      // 请求已建但没走到读正文（取消 / 打开失败）：拆掉这一个请求，
+      // 既不能把半读的连接还进池子，也不能关掉整个池。
+      if (!drained) httpRequest?.abort();
     }
   }
 
@@ -469,8 +484,11 @@ class Dio {
     return a < b ? a : b;
   }
 
-  /// 上游会在 finally 里调 `close()`。这里无连接池可关，保留方法只为接口一致。
-  void close({bool force = false}) {}
+  /// 上游会在 finally 里调 `close()`：把这条来源的连接池一起收掉。
+  void close({bool force = false}) {
+    _pool?.close(force: force);
+    _pool = null;
+  }
 
   static bool _defaultValidate(int? status) =>
       status != null && status >= 200 && status < 300;

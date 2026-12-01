@@ -36,20 +36,40 @@ public enum SearchWindowLift {
                             resultsHeight: CGFloat,
                             gap: CGFloat,
                             screen: CGRect) -> Plan {
+        let top = screen.maxY - margin
         let bottom = screen.minY + margin
         let wanted = field.minY - gap - resultsHeight
-        // 原位放得下：搜索框留在用户设定的位置，结果贴着它下沿。
-        guard bottom - wanted > 0 else {
+
+        // ① 原位放得下：搜索框留在用户设定的位置，结果贴着它下沿。
+        if wanted >= bottom {
             return Plan(fieldY: field.minY, resultsY: wanted, lifted: 0)
         }
-        let overlap = bottom - wanted
-        // 抬得动多少：上方剩的空间。已经贴着上沿就是 0 —— 那时宁可裁结果，也不能把
-        // 搜索框推出屏幕（推出去了连输入框都看不见，比被盖住更糟）。
-        let capacity = max(0, (screen.maxY - margin) - field.maxY)
-        let lift = min(overlap, capacity)
+
+        // ② 放不下：把**整块**（搜索框 + 结果）挪到屏幕中部偏上。
+        //
+        // ★ 2026-11-29 用户定案（原话）：「识别到搜索框太靠近下方、不能完整展示
+        //   搜索结果的时候，软件整体定位屏幕中心偏上一点动画移动过去」。
+        //   旧行为是「能抬多少抬多少」——抬完搜索框仍贴在下半屏、结果压在可见区下沿，
+        //   视觉上像被挤在角落；而且那种"刚好够"的摆位一旦结果高度变化就又要再挤一次。
+        //   现在按整块居中算，结果永远完整可见，搜索框也还在屏幕内。
+        let blockHeight = field.height + gap + resultsHeight
+        let available = top - bottom
+        if blockHeight <= available {
+            // 「偏上」= 整块中心比屏幕中心高 6% 屏高；这是用户给的观感值。
+            let centered = screen.midY - blockHeight / 2 + screen.height * 0.06
+            let blockBottom = min(max(centered, bottom), top - blockHeight)
+            return Plan(fieldY: blockBottom + resultsHeight + gap,
+                        resultsY: blockBottom,
+                        lifted: max(0, blockBottom + resultsHeight + gap - field.minY))
+        }
+
+        // ③ 结果块比可见区还高（退化情形）：老的安全阀——抬到抬不动为止，宁可裁结果。
+        let capacity = max(0, top - field.maxY)
+        let lift = min(bottom - wanted, capacity)
         let fieldY = field.minY + lift
-        let resultsY = max(fieldY - gap - resultsHeight, bottom)
-        return Plan(fieldY: fieldY, resultsY: resultsY, lifted: lift)
+        return Plan(fieldY: fieldY,
+                    resultsY: max(fieldY - gap - resultsHeight, bottom),
+                    lifted: lift)
     }
 
     public struct Plan: Equatable, Sendable {

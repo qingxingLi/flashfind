@@ -37,20 +37,31 @@ final class SearchWindowLiftTests: XCTestCase {
                        "★ 放得下也要给出结果的位置：结果上沿 = 搜索框下沿 + 空隙")
     }
 
-    /// ★ 就是这次报障本身：搜索框在屏幕下方。
-    func testFieldNearTheBottomIsLiftedSoTheResultsFitUnderIt() {
+    /// ★ 就是 2026-10-30 那次报障本身：搜索框在屏幕下方。
+    ///
+    /// 2026-11-29 用户改了口径（原话）：「搜索结果会有动画往上去但是搜索框不会、而是
+    /// 被挡住……识别到搜索框太靠近下方、不能完整展示搜索结果的时候，软件整体定位屏幕
+    /// 中心偏上一点动画移动过去」。所以这里断言的不再是「结果贴着可见区下沿」，
+    /// 而是「整块居中偏上、两块不重叠、都完整在屏幕内」。
+    func testFieldNearTheBottomMovesTheWholeBlockTowardTheCenter() {
         let plan = SearchWindowLift.plan(field: field(y: 60),
                                          resultsHeight: resultsHeight,
                                          gap: gap,
                                          screen: screen)
-        XCTAssertGreaterThan(plan.lifted, 0, "下方放不下，搜索框必须往上让")
-        XCTAssertEqual(plan.resultsY, screen.minY + SearchWindowLift.margin, accuracy: 0.5,
-                       "抬到位之后结果正好压在可见区下沿留 12pt")
+        XCTAssertGreaterThan(plan.lifted, 0, "下方放不下，整块必须往上挪")
         XCTAssertEqual(plan.fieldY, plan.resultsY + gap + resultsHeight, accuracy: 0.5,
                        "结果上沿 = 搜索框下沿 + 空隙，两块不许重叠")
-        // 反过来说：抬完之后结果窗**整块**在搜索框下面，而不是压着它。
-        XCTAssertLessThanOrEqual(plan.resultsY + resultsHeight, plan.fieldY + 0.5,
-                                 "结果窗的上沿不许高过搜索框的下沿")
+        // 整块（搜索框 + 空隙 + 结果）在屏幕里居中偏上。
+        let blockBottom = plan.resultsY
+        let blockCenter = blockBottom + (fieldHeight + gap + resultsHeight) / 2
+        XCTAssertEqual(blockCenter, screen.midY + screen.height * 0.06, accuracy: 1.0,
+                       "整块中心 = 屏幕中心偏上 6% 屏高")
+        // 两块都完整在可见区内。
+        XCTAssertGreaterThanOrEqual(plan.resultsY, screen.minY + SearchWindowLift.margin - 0.5)
+        XCTAssertLessThanOrEqual(plan.fieldY + fieldHeight,
+                                 screen.maxY - SearchWindowLift.margin + 0.5)
+        XCTAssertGreaterThan(plan.resultsY, screen.minY + SearchWindowLift.margin + 100,
+                             "★ 不再贴着屏幕下沿：那正是「挤在角落」的观感来源")
     }
 
     /// 抬不动的时候不许把搜索框推出屏幕 —— 宁可裁结果，也不能连输入框都看不见。

@@ -139,6 +139,32 @@ final class SearchSidebarTests: XCTestCase {
         XCTAssertEqual(SearchEmptyHint.title(query: "报告"), "没有找到“报告”")
     }
 
+    /// 零结果时能直接点的「放宽条件」按钮：**只列此刻真的能点的**。
+    ///
+    /// 摆一个点了没反应的按钮，比不摆更让人怀疑软件坏了——没有类型限定时
+    /// 就不该出现「不限文件类型」。
+    func testEmptyStateActionsOnlyListWhatCanBeUndone() {
+        XCTAssertEqual(SearchEmptyHint.actions(hasFileType: false, hasLocation: false), [])
+        XCTAssertEqual(SearchEmptyHint.actions(hasFileType: true, hasLocation: false), [.clearFileType])
+        XCTAssertEqual(SearchEmptyHint.actions(hasFileType: false, hasLocation: true), [.widenLocation])
+        // 两个都能撤时顺序固定：先撤类型、再撤位置。
+        XCTAssertEqual(SearchEmptyHint.actions(hasFileType: true, hasLocation: true),
+                       [.clearFileType, .widenLocation])
+    }
+
+    /// 按钮文案与正文那句话必须指同一件事，且「全部位置」不能被写成「全部」。
+    func testEmptyStateActionTitles() {
+        XCTAssertEqual(SearchEmptyHint.Action.clearFileType.title, "不限文件类型")
+        XCTAssertEqual(SearchEmptyHint.Action.widenLocation.title, "换回全部位置")
+        // 正文把那句话里的位置名加了中文引号（“全部位置”），按钮标签不加——
+        // 所以比的是**关键词**，不是整句。两者各说各的（一个说「换回全部」、
+        // 一个说「全部位置」）才是要防的漂移。
+        let detail = SearchEmptyHint.detail(locationTitle: "Book")
+        XCTAssertTrue(detail.contains("全部位置"), "正文要给出「全部位置」这条出路：\(detail)")
+        XCTAssertTrue(SearchEmptyHint.Action.widenLocation.title.contains("全部位置"),
+                      "按钮名与正文必须指的是同一件事")
+    }
+
     /// ★「全部位置」不是「限定名」——这一条是从一张截图里的自相矛盾长出来的。
     ///
     /// 空结果提示写成「“全部位置”里没有匹配的文件……或换回“全部”」：

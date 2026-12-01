@@ -19,12 +19,16 @@ import Foundation
     private var remoteTask: Task<Void,Never>?
     private var debounceTask: Task<Void,Never>?
 
-    /// 防抖窗口。连续输入时只为稳定后的文本发起一次远端查询。
+    /// 远端查询**是否随输入自动发起**。默认不发起（2026-12-01 用户定案）。
     ///
-    /// 这**不是**为规避设备退化： 的间隔对照实验（210 次搜索，
-    /// 0.5s/1s/2s/5s 四档间隔全部 100%）证明任务间隔不影响成功率。
-    /// 此处的 debounce 只是避免用户输入 `odoo` 过程中产生 4 次无谓的远端请求。
-    public static let debounceInterval: Duration = .milliseconds(600)
+    /// 原行为是「输入停顿 600ms 就发远端查询」。用户的原话：
+    /// 「所有连接的远程路径搜索思路都是远程服务器端负责搜索」——
+    /// 他要的是服务器网页那种即打即查的**手感**，而 600ms 防抖本身就是
+    /// 「比直接在服务器里搜慢」的主因（服务器网页没有这一段等待）。
+    ///
+    /// 所以改成：**打字只搜本机；远端在用户按回车时立刻发起**（不再防抖）。
+    /// 这样既不会在输入过程中连发一堆远端请求，也不再有那 600ms 的固定等待。
+    public static let remoteSearchesWhileTyping = false
 
     public init(providers: [any SearchProvider]) {
         self.providers = providers
@@ -87,7 +91,9 @@ import Foundation
     ///   `nil` = 不限定。**它随这一次调用走**，不留在协调器上 ——
     ///   协调器与 provider 实例都被 GUI 与 MCP 共用，留成持久状态会互相污染。
     @discardableResult
-    public func searchDebounced(_ text: String, sources: Set<String>? = nil, rootLimit: SearchRootLimit?, queryID external: UUID, emit: @escaping @MainActor (ProviderEvent)->Void) -> UUID? {
+    /// - Parameter includeRemote: 这一次要不要连远端一起搜。
+    ///   打字时传 false（只搜本机）；按回车这个明确意图传 true（立刻发远端，不防抖）。
+    public func searchDebounced(_ text: String, sources: Set<String>? = nil, rootLimit: SearchRootLimit?, includeRemote: Bool = true, queryID external: UUID, emit: @escaping @MainActor (ProviderEvent)->Void) -> UUID? {
         let id = external
         debounceTask?.cancel()
         supersede(with: id)
@@ -96,13 +102,12 @@ import Foundation
         let remote = selected.filter { $0.source.type != .local }
         queryID = id
         if !local.isEmpty { localTask = run(local, text: text, rootLimit: rootLimit, emit: emit, id: id) }
+        // 远端：只在明确的意图下发起（回车），而且**立刻发**。
+        // 打字阶段（includeRemote == false）一个远端请求都不发。
+        guard includeRemote || Self.remoteSearchesWhileTyping else { return id }
         if !remote.isEmpty {
-            debounceTask = Task { [weak self] in
-                try? await Task.sleep(for: Self.debounceInterval)
-                guard let self, !Task.isCancelled, self.queryID == id else { return }
-                self.remoteTask = self.run(self.remoteProviders(sources: sources),
-                                           text: text, rootLimit: rootLimit, emit: emit, id: id)
-            }
+            remoteTask = run(remoteProviders(sources: sources),
+                             text: text, rootLimit: rootLimit, emit: emit, id: id)
         }
         return id
     }
