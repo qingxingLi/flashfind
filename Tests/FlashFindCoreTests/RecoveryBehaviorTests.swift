@@ -3,15 +3,7 @@ import CoreGraphics
 import Foundation
 @testable import FlashFindCore
 
-/// 1.1.70 自动登录恢复 / 长按退出 / 点击外部快照的守卫级证据。
-///
-/// ★ 三条「这个 bug 存在时会红」的判据：
-/// ① 点击外部：按下时刻的快照与松手后的实时值必须判出**不同**结果；
-/// ② 授权挑战：后台自动连接撞到浏览器授权必须一次停手；
-/// ③ 长按退出：进度不到 1 绝不终止。
 final class RecoveryBehaviorTests: XCTestCase {
-
-    // MARK: - 源码扫描 helper（与 AppLayerStructureTests 同口径：先去整行注释）
 
     private func source(_ relative: String) throws -> String {
         let root = URL(fileURLWithPath: #filePath)
@@ -25,7 +17,6 @@ final class RecoveryBehaviorTests: XCTestCase {
             .joined(separator: "\n")
     }
 
-    /// 括号配平切出函数体；整文件 `contains` 回答不了「这行在不在函数里」。
     private func block(after marker: String, in src: String) -> String? {
         guard let start = src.range(of: marker),
               let brace = src.range(of: "{", range: start.upperBound..<src.endIndex) else { return nil }
@@ -43,8 +34,6 @@ final class RecoveryBehaviorTests: XCTestCase {
         }
         return nil
     }
-
-    // MARK: - A：启动期解锁
 
     func testStartupUnlockOnlyPrimesTheVaultAndNeverRunsMigration() throws {
         let core = try source("Sources/FlashFindCore/CredentialStore.swift")
@@ -66,7 +55,7 @@ final class RecoveryBehaviorTests: XCTestCase {
     func testInteractiveReadReplaysTheOtherSourcesWithoutRecursing() throws {
         let app = codeOnly(try source("Sources/FlashFind2App/FlashFind2App.swift"))
         XCTAssertTrue(app.contains("replayAfterInteractiveRead()"))
-        let recovery = codeOnly(try source("Sources/FlashFind2App/AppModel+Recovery.swift"))
+        let recovery = codeOnly(try source("Sources/FlashFind2App/AppModel+Sources.swift"))
         let body = try XCTUnwrap(block(after: "func replayPendingSources(reason: String)", in: recovery))
         XCTAssertTrue(body.contains("SecureStorage.read(account: source.credentialAccount"))
         XCTAssertFalse(body.contains("allowInteraction: true"),
@@ -79,8 +68,6 @@ final class RecoveryBehaviorTests: XCTestCase {
         XCTAssertTrue(trace.contains("FF2_DRAG_TRACE\"] == \"1\""),
                       "1.1.69 默认开、写日志的边界必须在 120 收口")
     }
-
-    // MARK: - B：网络恢复
 
     func testReplayOnlyOnTheUnsatisfiedToSatisfiedEdge() {
         XCTAssertTrue(NetworkRecoveryPolicy.shouldReplay(wasSatisfied: false, isSatisfied: true,
@@ -127,8 +114,6 @@ final class RecoveryBehaviorTests: XCTestCase {
         for (label, value) in variants { XCTAssertFalse(value, label) }
     }
 
-    // MARK: - C：授权挑战停手
-
     func testAuthorizationChallengeIsNotRetried() {
         let error = FlashFindError.authorizationRequired(
             url: URL(string: "https://nas.example.com/oauth")!, validFor: 300, rejected: false)
@@ -137,15 +122,12 @@ final class RecoveryBehaviorTests: XCTestCase {
                       "普通网络失败仍要按退避重试")
     }
 
-    // MARK: - 点击外部：事件时刻快照
-
     func testSnapshotKeepsPressTimeInputEvenAfterTheWindowMoves() {
         let field = CGRect(x: 100, y: 100, width: 300, height: 60)
-        let press = CGPoint(x: 120, y: 120)   // 拖搜索框的起点，明明在窗口内
+        let press = CGPoint(x: 120, y: 120)
         let snapshot = SearchClickOutside.Snapshot(click: press, field: field,
                                                    otherVisibleWindows: [],
                                                    overlayBlocksDismissal: false)
-        // 旧实现在异步 Task 里读到的是「松手后」：指针走远、窗口被 settle 摆走。
         let stale = SearchClickOutside.Snapshot(
             click: CGPoint(x: 900, y: 500),
             field: CGRect(x: 500, y: 400, width: 300, height: 60),
@@ -178,7 +160,6 @@ final class RecoveryBehaviorTests: XCTestCase {
     func testClickOutsideUsesSnapshotTakenAtEventTime() throws {
         let controller = codeOnly(try source("Sources/FlashFind2App/SearchPanelController.swift"))
         XCTAssertTrue(controller.contains("func makeClickOutsideSnapshot()"))
-        // 两个调用点都必须传快照；改回「Task 里重读实时坐标」会立刻红。
         XCTAssertEqual(controller.components(separatedBy: "dismissIfClickOutside(snapshot)").count - 1, 2)
         XCTAssertFalse(controller.contains("dismissIfClickOutside()"))
         let body = try XCTUnwrap(block(after: "private func dismissIfClickOutside(_ snapshot:",
@@ -187,8 +168,6 @@ final class RecoveryBehaviorTests: XCTestCase {
         XCTAssertFalse(body.contains("panel.frame"))
         XCTAssertTrue(body.contains("shouldDismiss(snapshot)"))
     }
-
-    // MARK: - 长按 ⌘Q
 
     func testPlainCommandQStartsTheHold() {
         XCTAssertTrue(QuitHoldPolicy.isQuitKeyDown(keyCode: 12, hasCommand: true,
@@ -245,8 +224,6 @@ final class RecoveryBehaviorTests: XCTestCase {
         XCTAssertFalse(controller.contains("Text(\"关闭中\")"))
     }
 
-    // MARK: - 系统授权框：输完钥匙串密码界面不许消失（1.1.71）
-
     func testDismissalIsBlockedOnlyDuringThePromptAndItsGrace() {
         XCTAssertTrue(SystemPromptFocusPolicy.blocksDismissal(promptInFlight: true,
                                                               secondsSincePromptEnded: nil))
@@ -262,11 +239,9 @@ final class RecoveryBehaviorTests: XCTestCase {
                        "系统时钟回拨不算「刚结束」")
     }
 
-    /// ★ 红证口径：同一份「点在窗口外」的快照，1.1.70 判收窗（界面真的没了），
-    /// 1.1.71 在保护期内判不收。两个输入必须判出**不同**结果，否则这条用例是假绿。
     func testClickInsideSystemPromptDoesNotDismissSearchField() {
         let field = CGRect(x: 100, y: 100, width: 300, height: 60)
-        let point = CGPoint(x: 900, y: 500)   // 授权框在屏幕中央，落在搜索框之外
+        let point = CGPoint(x: 900, y: 500)
         let old = SearchClickOutside.Snapshot(
             click: point, field: field, otherVisibleWindows: [], overlayBlocksDismissal: false)
         XCTAssertTrue(SearchClickOutside.shouldDismiss(old),
@@ -284,7 +259,6 @@ final class RecoveryBehaviorTests: XCTestCase {
     func testRecoveryOnlyBringsBackWhatWasVisibleBeforeThePrompt() {
         typealias V = SystemPromptFocusPolicy.VisibilityBeforePrompt
         typealias R = SystemPromptFocusPolicy.Recovery
-        // 别把方法直接赋给 `let`：Swift 6 会抹掉闭包的参数标签，调用点得写 `_`。
         func decide(visibilityBeforePrompt v: V, isVisibleAfterPrompt a: Bool,
                     hasPreferencesWindow p: Bool, onboardingVisible o: Bool) -> R {
             SystemPromptFocusPolicy.recovery(visibilityBeforePrompt: v,
@@ -313,7 +287,7 @@ final class RecoveryBehaviorTests: XCTestCase {
     }
 
     func testStartupUnlockIsGuardedDeferredAndExplicitlyRescuesThePanel() throws {
-        let recovery = codeOnly(try source("Sources/FlashFind2App/AppModel+Recovery.swift"))
+        let recovery = codeOnly(try source("Sources/FlashFind2App/AppModel+Sources.swift"))
         let body = try XCTUnwrap(block(after: "private func unlockVaultWithFocusGuard()", in: recovery))
         XCTAssertTrue(body.contains("SystemPromptGuard.shared.around"))
         XCTAssertTrue(body.contains("CredentialStore.unlockVaultForStartup()"))

@@ -1,7 +1,6 @@
 import XCTest
 @testable import FlashFindCore
 
-/// 本机侧的搜索就绪：Spotlight 可用性、已选文件夹遍历、SMB 挂载解析、来源配置判定。
 final class LocalSearchReadinessTests: XCTestCase {
     private func root() throws -> URL {
         let root = FileManager.default.temporaryDirectory
@@ -19,10 +18,6 @@ final class LocalSearchReadinessTests: XCTestCase {
         XCTAssertEqual(SpotlightAvailability.parse("error: unavailable", exitCode: 1).state, .unavailable)
     }
 
-    /// ★ 索引正常时设置页不该出现这一行（`message` 仍要留着给搜索失败当原因）。
-    ///
-    /// 把「索引已启用」也摆进设置页，等于每一台正常 Mac 的搜索页上都挂着
-    /// 一行永远不变的灰字——提醒只有在真的有问题时才值得占这个位置。
     func testOnlyProblemStatesDeserveASettingsNote() {
         let enabled = SpotlightAvailability.parse("/:\n Indexing enabled.", exitCode: 0)
         XCTAssertNil(enabled.attentionMessage, "索引正常不需要提醒")
@@ -48,11 +43,6 @@ final class LocalSearchReadinessTests: XCTestCase {
         XCTAssertEqual(try LocalFolderSearch.search("%_", folders: [directory]).results.map(\.name), ["literal%_知识库.txt"])
         XCTAssertTrue(try LocalFolderSearch.search("不存在", folders: [directory]).results.isEmpty)
     }
-    /// ★ 模糊搜索在**已选文件夹**这条路上必须真的生效。
-    ///
-    /// 1.1.x 这里是「每个词都得是文件名的子串」，输入 `bsr` 一条都搜不到，
-    /// 用户会以为文件不在。这条走完整目录遍历（不是纯函数），
-    /// 一起验「命中」「不误命中」「分数与修改时间被写进结果行」。
     func testFuzzyMatchWorksInSelectedFolderSearch() throws {
         let directory = try root()
         try Data("a".utf8).write(to: directory.appendingPathComponent("best_seller_report.xlsx"))

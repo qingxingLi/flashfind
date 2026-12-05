@@ -14,7 +14,6 @@ final class SearchResultNavigationTests: XCTestCase {
         XCTAssertEqual(space(navigation), .quickLook)
         navigation.record(.quickLook, hasResult: true)
         XCTAssertEqual(space(navigation), .quickLook)
-        // 开始输入字符后，空格重新属于输入框。
         navigation.record(.passThrough, hasResult: true)
         XCTAssertEqual(space(navigation), .passThrough)
     }
@@ -32,8 +31,6 @@ final class SearchResultNavigationTests: XCTestCase {
         var navigation = SearchResultNavigation()
         navigation.record(.move(1), hasResult: true)
         XCTAssertEqual(space(navigation, composing: true), .passThrough)
-        // 不是「移动」的任何路由都要把导航状态清掉：否则下次按空格还是预览，
-        // 而用户以为自己已经在打字了。
         navigation.record(.hide, hasResult: true)
         XCTAssertFalse(navigation.isActive)
     }

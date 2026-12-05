@@ -1,7 +1,6 @@
 import XCTest
 @testable import FlashFindCore
 
-/// 「从本机路径拷一份」——群晖 / OpenList 的下载走这条。
 final class LocalMirrorTests: XCTestCase {
 
     private var root: URL!
@@ -26,7 +25,6 @@ final class LocalMirrorTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: source.path), "原文件不许被动")
     }
 
-    /// 目录也要能拷：访达里右键文件夹下载是合理要求。
     func testCopiesADirectoryRecursively() throws {
         let folder = root.appendingPathComponent("资料")
         try FileManager.default.createDirectory(at: folder.appendingPathComponent("子目录"), withIntermediateDirectories: true)
@@ -36,7 +34,6 @@ final class LocalMirrorTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: copy.appendingPathComponent("子目录/a.txt").path))
     }
 
-    /// 两次下载同名文件互不覆盖 —— 每次一个新目录。
     func testTwoDownloadsDoNotOverwriteEachOther() throws {
         let source = root.appendingPathComponent("a.txt")
         try Data("1".utf8).write(to: source)
@@ -51,11 +48,14 @@ final class LocalMirrorTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: second), Data("2".utf8))
     }
 
-    /// 文件已经不在了：说清「可能已被移动或删除」，并**不留下空目录**。
     func testMissingSourceReportsAndLeavesNothingBehind() {
         let missing = root.appendingPathComponent("不存在.pdf")
-        XCTAssertThrowsError(try LocalMirror.copyToTemporaryDirectory(missing)) { error in
+        let prefix = "flashfind-test-\(UUID().uuidString)-"
+        XCTAssertThrowsError(try LocalMirror.copyToTemporaryDirectory(missing, prefix: prefix)) { error in
             XCTAssertTrue("\(error)".contains("重新搜索"), "要告诉用户下一步，而不只是失败：\(error)")
         }
+        let leftovers = (try? FileManager.default.contentsOfDirectory(atPath: FileManager.default.temporaryDirectory.path)) ?? []
+        let leaked = leftovers.filter { $0.hasPrefix(prefix) }
+        XCTAssertTrue(leaked.isEmpty, "失败后不该留下临时目录：\(leaked)")
     }
 }

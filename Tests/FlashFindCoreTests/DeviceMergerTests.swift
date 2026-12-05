@@ -1,20 +1,9 @@
 import XCTest
 @testable import FlashFindCore
 
-/// 多来源证据归并。
-///
-/// 用例尽量复刻**实测现场**（局域网 192.168.1.0/24）：
-/// DS1621+ 有三块网卡且一条 mDNS 都不广播、DS124 四类证据齐全、
-/// MacBook Air 只有 `_smb`、一百多台设备只有 ARP。
 final class DeviceMergerTests: XCTestCase {
 
-    // MARK: - 多网口归并（实测 DS1621+）
 
-    /// ★ 同一台 NAS 的三块网卡必须归成一台。
-    ///
-    /// 实测 DS1621+：192.168.1.88（Synology 协议+SSDP+ARP）、
-    /// 192.168.1.152 与 192.168.3.4（SSDP LOCATION 交叉引用 + ARP）。
-    /// 不归并的话用户看到的是「三台 NAS」。
     func testMultiNICSynologyIsMergedIntoOneDevice() {
         let synology = SynologyResponse(serverName: "FAKENAS001",
                                         ip: "192.168.1.88",
@@ -27,7 +16,7 @@ final class DeviceMergerTests: XCTestCase {
         var primary = DeviceEvidence(host: "192.168.1.88", sources: [.synologyDiscovery, .arp])
         primary.mac = "02:00:5E:00:00:88"
         primary.synology = synology
-        primary.openPorts = [445]   // TCP fallback 的命中
+        primary.openPorts = [445]
 
         let second = DeviceEvidence(host: "192.168.1.152",
                                     sources: [.ssdp, .arp],
@@ -51,10 +40,6 @@ final class DeviceMergerTests: XCTestCase {
                        "三路来源都要并进来")
     }
 
-    /// ★ MAC 的两种写法必须视为同一个值。
-    ///
-    /// DSM 的 SSDP `serialNumber` 填的是**去冒号 MAC**，而 ARP/Synology 给的是
-    /// 带冒号 MAC——不归一就对不上，多网口归并会失效。
     func testMACNormalizationMatchesAcrossFormats() {
         let a = DeviceEvidence(host: "192.168.1.10", mac: "02:00:5E:00:00:88", sources: [.arp])
         let b = DeviceEvidence(host: "192.168.1.11",
@@ -65,7 +50,6 @@ final class DeviceMergerTests: XCTestCase {
         XCTAssertEqual(merged[0].additionalHosts, ["192.168.1.11"])
     }
 
-    /// SSDP LOCATION 指向的第三块网卡，即使只有 ARP 证据也要归进来。
     func testAdditionalHostIPAlsoMerges() {
         let a = DeviceEvidence(host: "192.168.1.88",
                                sources: [.ssdp],
@@ -78,9 +62,6 @@ final class DeviceMergerTests: XCTestCase {
         XCTAssertEqual(merged[0].additionalHosts, ["192.168.3.4"])
     }
 
-    /// 传递归并：A-B 共享序列号、B-C 共享另一个序列号 → 三者是一台。
-    ///
-    /// 「见到就并」的一遍扫法在这里会漏；并查集不会。
     func testTransitiveMergeThroughSharedKeys() {
         let a = DeviceEvidence(host: "192.168.1.1", serials: ["S1"], sources: [.synologyDiscovery])
         let b = DeviceEvidence(host: "192.168.1.2", serials: ["S1", "S2"], sources: [.synologyDiscovery])
@@ -91,9 +72,7 @@ final class DeviceMergerTests: XCTestCase {
         XCTAssertEqual(merged[0].additionalHosts, ["192.168.1.2", "192.168.1.3"])
     }
 
-    // MARK: - 不归并
 
-    /// 没有共同点的两台设备各是各的。
     func testDifferentDevicesStaySeparate() {
         let nas = DeviceEvidence(host: "192.168.1.96", mac: "02:00:5E:00:00:96",
                                  serials: ["FAKE000000002"], sources: [.synologyDiscovery])
@@ -103,7 +82,6 @@ final class DeviceMergerTests: XCTestCase {
         XCTAssertEqual(merged.count, 2)
     }
 
-    /// 同一 IP 的多份证据并成一份（Synology + SSDP + ARP + Bonjour）。
     func testSameHostEvidenceFoldsIntoOne() {
         var synology = DeviceEvidence(host: "192.168.1.96", sources: [.synologyDiscovery])
         synology.synology = SynologyResponse(serverName: "demo-synology",
@@ -131,9 +109,7 @@ final class DeviceMergerTests: XCTestCase {
         XCTAssertEqual(merged[0].bestPort, 445, "没有 DSM 自报端口时，445 排在 5006/548 之前")
     }
 
-    // MARK: - 显示值
 
-    /// 显示名优先级：Synology server_name > SSDP friendlyName > 主机名 > IP。
     func testDisplayNamePreferenceOrder() {
         var withSynology = DeviceEvidence(host: "192.168.1.1", hostnames: ["某台设备.local"])
         withSynology.synology = SynologyResponse(serverName: "FAKENAS001")
@@ -154,10 +130,6 @@ final class DeviceMergerTests: XCTestCase {
         XCTAssertEqual(DeviceMerger.displayName(of: bare, fallback: "192.168.1.4"), "192.168.1.4")
     }
 
-    /// ★ 最佳端口：DSM HTTPS > DSM HTTP > WebDAV > SMB。
-    ///
-    /// `.88` 把 DSM 开在 5003（非标准口）——不知道这个口的话，那台设备的
-    /// 最佳端口会掉到 445 上，用户拿到的就是一条走不通的 SMB 地址。
     func testBestPortPrefersDSMOverEverythingElse() {
         var evidence = DeviceEvidence(host: "192.168.1.88")
         evidence.openPorts = [445, 5005]
@@ -179,13 +151,11 @@ final class DeviceMergerTests: XCTestCase {
                        "只有 WebDAV 口时就用它，总比没有强")
     }
 
-    /// 一个端口证据都没有 → 0，调用方照实显示 IP，不编一个端口。
     func testBestPortIsZeroWithoutAnyPortEvidence() {
         let arpOnly = DeviceEvidence(host: "192.168.1.7", sources: [.arp])
         XCTAssertEqual(DeviceMerger.bestPort(of: arpOnly), 0)
     }
 
-    /// 同主机两份 Synology 自述，信息更完整的那份胜出（与到达顺序无关）。
     func testMoreCompleteSynologyWinsRegardlessOfOrder() {
         let sparse = SynologyResponse(serverName: "FAKENAS001")
         let rich = SynologyResponse(serverName: "FAKENAS001",
@@ -208,11 +178,7 @@ final class DeviceMergerTests: XCTestCase {
                        "合并结果不许依赖证据到达顺序")
     }
 
-    // MARK: - 稳定性
 
-    /// ★ 输出按 **IP 数值**排序，不是字典序。
-    ///
-    /// 字典序会把 `192.168.1.10` 排到 `192.168.1.9` 前面——用户眼里就是乱的。
     func testOutputIsSortedByIPNumerically() {
         let devices = ["192.168.1.10", "192.168.1.9", "192.168.1.100", "192.168.1.2"]
             .map { DeviceEvidence(host: $0, sources: [.arp]) }
@@ -220,7 +186,6 @@ final class DeviceMergerTests: XCTestCase {
                        ["192.168.1.2", "192.168.1.9", "192.168.1.10", "192.168.1.100"])
     }
 
-    /// 输入顺序打乱不影响输出（归并是确定性的）。
     func testMergeIsDeterministicRegardlessOfInputOrder() {
         let a = DeviceEvidence(host: "192.168.1.88", mac: "02:00:5E:00:00:88", sources: [.arp])
         let b = DeviceEvidence(host: "192.168.1.152", mac: "02:00:5E:00:00:88", sources: [.arp])
@@ -231,12 +196,10 @@ final class DeviceMergerTests: XCTestCase {
         XCTAssertEqual(forward.count, 2)
     }
 
-    /// 空输入不炸，也不冒占位设备。
     func testEmptyInputStaysEmpty() {
         XCTAssertTrue(DeviceMerger.merge([]).isEmpty)
     }
 
-    /// host 为空的证据直接丢弃——没有主键的证据没法用。
     func testEvidenceWithoutHostIsDropped() {
         let merged = DeviceMerger.merge([
             DeviceEvidence(host: "", mac: "02:00:5E:00:00:88", sources: [.arp]),

@@ -1,39 +1,15 @@
 import Foundation
 import FlashFindCore
 
-/// SSDP / UPnP 发现（`M-SEARCH` → `239.255.255.250:1900`）。
-///
-/// ## 为什么要有第三条通道
-///
-/// mDNS 依赖设备主动广播，Synology 私有协议只认群晖。SSDP 是**通用标准**：
-/// 实测群晖 DSM 自带 minissapd，对 `upnp:rootdevice` 应答，
-/// description.xml 里明写 `manufacturer: Synology`、`modelDescription: Synology NAS`。
-/// 除了群晖，网里的路由器、电视、打印机也会应答——所以 SSDP 是**证据来源**，
-/// 不是结论：定性仍然交给 `DeviceClassifier`。
-///
-/// ## 两条实测注意
-///
-/// * **`LOCATION` 可能指向一个本机到不了的地址**。DS1621+ 的 LOCATION 是
-///   `http://<另一块网卡的地址>:5002/...`——它的第三块网卡，实测超时。
-///   这时 XML 拉不到，**但 `SERVER: Synology/DSM/<地址>` 这行头已经够定性**，
-///   所以拉失败不丢弃整条证据，只留 SERVER 头。
-/// * **`LOCATION` 里的地址是归并线索**：SSDP 从 A 网口发来、LOCATION 指向
-///   B 网口，这两个 IP 就是同一台机器的两块网卡。这份地址填进
-///   `additionalHosts`，`DeviceMerger` 才能把它们并成一台。
 enum SSDPScanner {
 
     static let multicastAddress = "239.255.255.250"
     static let multicastPort: UInt16 = 1900
 
-    /// 等响应的时长（秒）。SSDP 的 `MX` 是 2 秒，留到 3.5 秒收得齐。
     static let waitSeconds: TimeInterval = 3.5
 
-    /// 拉 description.xml 的单条超时。
     static let descriptionTimeout: TimeInterval = 3
 
-    /// 一轮 SSDP 发现。
-    ///
-    /// - Returns: 每台设备的证据；同一地址的多条响应只留一条。
     static func discover(wait: TimeInterval = waitSeconds) async -> [DeviceEvidence] {
         let headers = await Task.detached(priority: .utility) {
             Self.search(wait: wait)
@@ -48,7 +24,6 @@ enum SSDPScanner {
         return results
     }
 
-    // MARK: - M-SEARCH
 
     private struct Hit {
         var address: String
@@ -67,7 +42,7 @@ enum SSDPScanner {
 
         var bindAddress = sockaddr_in()
         bindAddress.sin_family = sa_family_t(AF_INET)
-        bindAddress.sin_port = 0                 // 随机源端口：1900 常被别的 UPnP 进程占着
+        bindAddress.sin_port = 0
         bindAddress.sin_addr.s_addr = 0
         let bindOK = withUnsafePointer(to: &bindAddress) { pointer in
             pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
@@ -76,8 +51,6 @@ enum SSDPScanner {
         }
         guard bindOK else { return [] }
 
-        // 从本机那块网卡发组播：不指定 MULTICAST_IF 的话，多网卡机器会走错口，
-        // 结果一台设备都收不到。
         var interfaceAddress = in_addr()
         inet_pton(AF_INET, local.address, &interfaceAddress)
         setsockopt(handle, IPPROTO_IP, IP_MULTICAST_IF, &interfaceAddress,
@@ -110,7 +83,6 @@ enum SSDPScanner {
         while Date() < deadline {
             let remaining = deadline.timeIntervalSinceNow
             guard remaining > 0 else { break }
-            // 用 poll 而不是 select：Swift 导入不进 select 的 fd_set 宏。
             var poller = pollfd()
             poller.fd = handle
             poller.events = Int16(POLLIN)
@@ -144,9 +116,7 @@ enum SSDPScanner {
         return hits.values.sorted { $0.address < $1.address }
     }
 
-    // MARK: - description.xml
 
-    /// 取一份完整的 SSDP 身份：**有 XML 就用 XML，没有就只剩 SERVER 头**。
     private static func identity(for hit: Hit) async -> SSDPIdentity {
         var identity = SSDPIdentity()
         identity.server = hit.server
@@ -157,7 +127,6 @@ enum SSDPScanner {
         request.timeoutInterval = descriptionTimeout
         guard let (data, _) = try? await URLSession.shared.data(for: request),
               let xml = String(data: data, encoding: .utf8) else {
-            // 拉不到也要留着 SERVER 头——见文件头那条「LOCATION 指向到不了的地址」。
             return identity
         }
         let parsed = SSDPDescriptionParser.parse(xml)
@@ -176,7 +145,6 @@ enum SSDPScanner {
         if let name = identity.friendlyName, !name.isEmpty { item.hostnames = [name] }
         if let model = identity.modelName, !model.isEmpty { item.models = [model] }
         if let serial = identity.serialNumber, !serial.isEmpty { item.serials = [serial] }
-        // LOCATION 指向的可能是同一台设备的另一块网卡（跨网段的那个地址）。
         if let host = URL(string: identity.location ?? "")?.host,
            !host.isEmpty, host != address {
             item.additionalHosts = [host]

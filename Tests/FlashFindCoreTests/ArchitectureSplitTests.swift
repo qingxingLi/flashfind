@@ -1,10 +1,6 @@
 import XCTest
 @testable import FlashFindCore
 
-/// 第五批架构拆分的回归（P2-01 诊断 / P2-02 连接管理）。
-///
-/// 拆分本身不是目的：**行为不变**才是。这里锁的是拆分后必须仍然成立的事实，
-/// 以及那些「写错了当时看不出来、事后无法追查」的规则。
 final class ArchitectureSplitTests: XCTestCase {
     private var scratch: URL!
 
@@ -18,8 +14,6 @@ final class ArchitectureSplitTests: XCTestCase {
         try? FileManager.default.removeItem(at: scratch)
     }
 
-    /// 状态目录。诊断写在它的**兄弟**目录里，所以这里要给一层子目录，
-    /// 否则会写到 temp 根下，被所有用例共享（互相污染）。
     private func stateDirectory() -> URL {
         scratch.appendingPathComponent("app-state/trust", isDirectory: true)
     }
@@ -40,8 +34,6 @@ final class ArchitectureSplitTests: XCTestCase {
             .split(separator: "\n").map(String.init)
     }
 
-    /// 正常结束不落盘。诊断文件是排查时最先看的东西，
-    /// 被「一切正常」的行淹没就等于失效。
     func testCompletedSearchWithoutLeakIsNotRecorded() throws {
         let controller = makeController()
         controller.recordSearchFailureTrace(["event": "terminal", "resultState": "completed",
@@ -49,10 +41,6 @@ final class ArchitectureSplitTests: XCTestCase {
         XCTAssertTrue(try lines().isEmpty, "搜索正常结束不该占用诊断文件")
     }
 
-    /// 结果拿到了、但设备上的任务没清掉 ⇒ 必须破例记下来。
-    ///
-    /// 这种「看似正常」的行最该留下：一次泄漏看不出问题，攒够几十次才是故障，
-    /// 而那时候现场早就没了。
     func testCompletedButLeakedIsRecorded() throws {
         let controller = makeController()
         controller.recordSearchFailureTrace(["event": "terminal", "resultState": "completed",
@@ -60,10 +48,6 @@ final class ArchitectureSplitTests: XCTestCase {
         XCTAssertEqual(try lines().count, 1, "任务没清掉就必须留痕")
     }
 
-    /// 连接 / 登录 / 选范围时核心会发一大堆正常事件，它们**一个都不许**进来。
-    ///
-    /// 重构时漏掉过这道闸，实测启动一次就多写 5 条
-    /// （capabilities / authState / scopeState …），把排查最先看的文件淹掉。
     func testRoutineConnectionEventsAreNotRecorded() throws {
         let controller = makeController()
         for event in ["capabilities", "sessionState", "authState", "scopeState", "trustState"] {
@@ -73,17 +57,14 @@ final class ArchitectureSplitTests: XCTestCase {
         XCTAssertTrue(written.isEmpty, "常规连接事件不得进诊断：\(written)")
     }
 
-    /// 成功断开不解释任何东西——它曾被当成故障写进诊断，误导排查方向。
     func testSuccessfulDisconnectIsNotRecorded() throws {
         let controller = makeController()
         controller.recordSearchFailureTrace(["event": "terminal", "resultState": "disconnected"])
         XCTAssertTrue(try lines().isEmpty)
     }
 
-    /// 诊断里**不许**出现查询词。这条是隐私底线，不是风格问题。
     func testQueryTextIsNeverWritten() throws {
         let controller = makeController()
-        // 即便上层不小心把查询词带进来，白名单也只挑结构化字段。
         controller.recordSearchFailureTrace(["event": "terminal", "resultState": "failed",
                                              "sourceID": "s1", "query": "季度报告", "fileName": "工资表.xlsx"])
         let written = try lines()
@@ -93,7 +74,6 @@ final class ArchitectureSplitTests: XCTestCase {
         XCTAssertTrue(written[0].contains("s1"), "sourceID 这类结构化字段要保留")
     }
 
-    /// 失败要带上「挂在哪个 API / 方法上」——这是定位的第一把钥匙。
     func testFailureCarriesApiAndMethod() throws {
         let controller = makeController()
         controller.recordSearchFailureTrace(["event": "terminal", "resultState": "failed",
@@ -123,8 +103,6 @@ final class NASConnectionManagerTests: XCTestCase {
         NASSourceConfig(id: id, host: "192.168.1.96", port: port, username: "nasuser", scopes: ["/示例共享"])
     }
 
-    /// 造一个「像 app 包」的资源目录：里面有核心可执行文件就行。
-    /// 桥接层对象创建时**不会**启动进程，所以测试里不会真的跑 Dart。
     private func prepareResources() throws -> URL {
         let resources = scratch.appendingPathComponent("Resources", isDirectory: true)
         let bin = resources.appendingPathComponent("MyNAS/bin", isDirectory: true)
@@ -133,8 +111,6 @@ final class NASConnectionManagerTests: XCTestCase {
         return resources
     }
 
-    /// 配置没变的来源必须**保留同一个 Provider 实例**——
-    /// 否则改一个无关设置就会把所有 NAS 踢下线，用户得重新登录。
     func testRebuildKeepsProviderWhenConfigUnchanged() async throws {
         let manager = NASConnectionManager()
         XCTAssertTrue(manager.ensureBridge(resourceDirectory: try prepareResources()))
@@ -148,7 +124,6 @@ final class NASConnectionManagerTests: XCTestCase {
         XCTAssertTrue(first === second, "配置未变就必须是同一个实例（否则登录态丢失）")
     }
 
-    /// 配置变了 ⇒ 换成新实例，旧的要断开。
     func testRebuildReplacesProviderWhenConfigChanged() async throws {
         let manager = NASConnectionManager()
         XCTAssertTrue(manager.ensureBridge(resourceDirectory: try prepareResources()))
@@ -162,7 +137,6 @@ final class NASConnectionManagerTests: XCTestCase {
         XCTAssertEqual(second?.resolvedPort, 5002)
     }
 
-    /// 停用的来源不再出现在 Provider 里，且要通知外部（界面据此刷新）。
     func testDisabledSourceIsDroppedAndNotified() async throws {
         let manager = NASConnectionManager()
         XCTAssertTrue(manager.ensureBridge(resourceDirectory: try prepareResources()))
@@ -176,7 +150,6 @@ final class NASConnectionManagerTests: XCTestCase {
         XCTAssertEqual(notified.count, 1, "集合变化必须通知外部，否则界面停在旧状态")
     }
 
-    /// 每个 Provider 都要装上自动重连——向导里手工建的和保存下来的走同一套。
     func testEveryProviderGetsAutoReconnect() async throws {
         let manager = NASConnectionManager()
         XCTAssertTrue(manager.ensureBridge(resourceDirectory: try prepareResources()))
@@ -186,14 +159,8 @@ final class NASConnectionManagerTests: XCTestCase {
         XCTAssertNotNil(manager.provider(for: "b")?.autoReconnect)
     }
 
-    /// 开发树里的桥接状态目录必须落在**构建目录**下，不许拼内部工作区路径。
-    ///
-    /// 它曾经写死一个历史实验目录（``）：
-    /// 换台机器、换个人就指到不存在的地方，而且把内部目录名写进了产品代码。
-    /// 现在统一到项目根的 `.build` 下——能删能重建，也不进版本控制。
     func testDevelopmentStateDirectoryStaysInsideTheBuildDirectory() throws {
         let manager = NASConnectionManager()
-        // 造出项目根标记，让 ensureBridge 认定自己跑在开发树里。
         FileManager.default.createFile(
             atPath: scratch.appendingPathComponent("README-目录说明.md").path, contents: Data())
         XCTAssertTrue(manager.ensureBridge(resourceDirectory: try prepareResources()))
@@ -205,7 +172,6 @@ final class NASConnectionManagerTests: XCTestCase {
                        "状态目录不该再指向任何内部工作区：\(state.path)")
     }
 
-    /// 资源缺失时不能假装成功——要返回 false，让界面如实说「缺少搜索资源」。
     func testMissingResourcesIsReported() {
         let manager = NASConnectionManager()
         let empty = scratch.appendingPathComponent("empty", isDirectory: true)

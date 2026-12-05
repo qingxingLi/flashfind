@@ -1,7 +1,6 @@
 import XCTest
 @testable import FlashFindCore
 
-/// 结果批合并：顺序、去重、元数据回填，以及「分批并入 == 一次排完」。
 final class SearchResultMergeTests: XCTestCase {
 
     private func row(_ id: String, _ name: String, rank: Int = 3,
@@ -29,7 +28,6 @@ final class SearchResultMergeTests: XCTestCase {
         XCTAssertEqual(merged.map(\.id), ["a", "c", "b", "x"])
     }
 
-    /// 设备重复发同一行：只替换，不许出现两条。
     func testDuplicateIDReplacesInsteadOfAppending() {
         let existing = [row("a", "a.pdf"), row("b", "b.pdf")]
         let merged = SearchResultMerge.apply(existing: existing, incoming: [row("a", "a.pdf")])
@@ -37,10 +35,6 @@ final class SearchResultMergeTests: XCTestCase {
         XCTAssertEqual(merged.map(\.id), ["a", "b"], "纯替换不该改变顺序")
     }
 
-    /// 后台补全元数据（挂载路径、能否打开）会走第二遍：**不许重排**。
-    ///
-    /// 这条守的是 `apply` 的判据是「排序键变没变」，而不是调用方口头声称的
-    /// 「这是一次元数据更新」—— 后者是上层的 intent，前者才是事实。
     func testMetadataFillInDoesNotReorder() {
         let local = URL(fileURLWithPath: "/Volumes/共享/a.pdf")
         let existing = [row("a", "a.pdf", rank: 1), row("b", "b.pdf", rank: 3), row("c", "c.pdf", rank: 3)]
@@ -54,7 +48,6 @@ final class SearchResultMergeTests: XCTestCase {
         XCTAssertTrue(merged[2].canOpen)
     }
 
-    /// 名字变了就是换了排序位置 —— 不能因为「是同一批」就留在原地。
     func testRenamedRowIsResorted() {
         let existing = [row("a", "aaa.pdf", rank: 3), row("b", "mmm.pdf", rank: 3)]
         let renamed = row("a", "zzz.pdf", rank: 3)
@@ -62,9 +55,6 @@ final class SearchResultMergeTests: XCTestCase {
         XCTAssertEqual(merged.map(\.id), ["b", "a"], "改名后要按新名字重排")
     }
 
-    /// ★ 核心不变量：分批并入的结果 == 一次性排完的结果。
-    ///
-    /// 界面上就是分批来的；如果两者不等，用户会看到「越搜越乱的顺序」。
     func testMergingInBatchesEqualsSingleSort() {
         var rows: [SearchResult] = []
         for i in 0..<300 {
@@ -92,7 +82,6 @@ final class SearchResultMergeTests: XCTestCase {
         XCTAssertEqual(accumulated.map(\.id), expected)
     }
 
-    /// 同 rank 同名时次序必须是确定的（旧实现用不稳定排序，两次跑可能不同）。
     func testTieBreakIsDeterministic() {
         let ties = [row("c", "同名.pdf"), row("a", "同名.pdf"), row("b", "同名.pdf")]
         let once = SearchResultMerge.apply(existing: [], incoming: ties).map(\.id)

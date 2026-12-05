@@ -85,6 +85,33 @@ jobs:
         # 编出来」这件事没人验证过。
         run: swift build -c release --only-use-versions-from-resolved-file
 
+      - name: 并发逃逸没有变多
+        # 审查报告 P0-1：`nonisolated(unsafe)` 让编译器不再检查共享状态。
+        # 这份代码库里三处已经全部改掉，这里挡住"新加一处"。
+        run: |
+          count=$(grep -rn "nonisolated(unsafe)" Sources --include=*.swift \
+                  | grep -v '///' | grep -v '^\s*//' | wc -l | tr -d ' ')
+          echo "nonisolated(unsafe) 处数 = $count"
+          test "$count" -eq 0
+
+      - name: `@unchecked Sendable` 只在允许名单内
+        # 整改完成后只剩两类：锁/队列原语本身，以及「同步回调、不能改 actor」的位置。
+        # 名单写在脚本里，每条都带理由；名单之外新增一处会让这一步红。
+        run: python3 scripts/check_unchecked_allowlist.py
+
+      - name: 打包守卫（脚本级行为测试）
+        # 「正式版身份必须形如 1.2.3」「包内必须有可执行的 MyNAS runtime」这两条
+        # 以前只有 Swift 结构测试去 grep `build_trial.py` 源码。现在规则搬进
+        # `scripts/build_identity.py`，这里直接调用函数验证。
+        run: python3 scripts/test_build_identity.py
+
+      - name: README 数字未漂移
+        # 版本号与测试数以前是手写进 README 的，于是长期停在「1.1.3 / 1321 项」。
+        # 现在它们由 `scripts/update-readme-numbers.py` 从 Info.plist 与测试文件
+        # 生成；这一步只检查，漂移就红——**不在 CI 里自动改文件**（改完还得提交，
+        # 那样 CI 会自己制造 diff）。
+        run: python3 scripts/update-readme-numbers.py --check
+
       - name: 依赖未漂移
         # `--only-use-versions-from-resolved-file` 已经保证构建用的是入库的那份，
         # 这一步确认构建过程没有把它改写成别的形态。漂移了要么是有人改了

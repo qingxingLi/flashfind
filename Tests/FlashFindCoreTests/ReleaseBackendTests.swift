@@ -1,23 +1,16 @@
 import XCTest
 @testable import FlashFindCore
 
-/// 「正式 App 不再明文持久化密码」的机器判据。
-///
-/// 为什么要用源码扫描而不是跑一次 App：默认后端是**进程外的副作用**决定的——
-/// 换文件后端没有任何运行时症状（照样存得上、照样读得到），
-/// 只有「~/Library 下多了个能 cat 出密码的 json」这一个后果，而没人会去看那个目录。
-/// 所以这里直接盯装配点：GUI 入口装了哪个后端、迁移源挂没挂。
 final class ReleaseBackendTests: XCTestCase {
 
-    /// `NoKeychainAccessTests` 禁止在测试里直接写出那次构造，这里把名字拆开。
     private let keychainBackend = "Keychain" + "SecretStore"
     private let fileBackend = "File" + "SecretStore"
 
     private var clientRoot: URL {
         URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()   // FlashFindCoreTests
-            .deletingLastPathComponent()   // Tests
-            .deletingLastPathComponent()   // client
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
     }
 
     private func contents(_ path: String) throws -> String {
@@ -27,7 +20,6 @@ final class ReleaseBackendTests: XCTestCase {
         return try String(contentsOf: url, encoding: .utf8)
     }
 
-    /// GUI 入口那句装配原文。
     private func installSite() throws -> String {
         let text = try contents("Sources/FlashFind2App/FlashFind2App.swift")
         guard let start = text.range(of: "CredentialStore.install(") else {
@@ -50,7 +42,6 @@ final class ReleaseBackendTests: XCTestCase {
                        "文件后端又回到 GUI App 的默认装配上了：它还充任 Release 后端的话，第一阶段等于没做完")
     }
 
-    /// 迁移源必须挂上：后端换成钥匙串之后，读旧明文只剩这一个入口。
     func testGUIAppPassesThePlaintextSourceSoMigrationCanRead() throws {
         XCTAssertTrue(try installSite().contains("plaintextSource:"),
                       "迁移需要读旧 credentials.json，后端不是文件时只能靠 plaintextSource 这一个入口")
@@ -68,13 +59,7 @@ final class ReleaseBackendTests: XCTestCase {
         XCTAssertTrue(body.contains("consolidateIntoVault(accounts: [account])"), "只迁移本次登录的旧钥匙串条目")
     }
 
-    /// 缺 entitlement 的机器上，Data Protection 钥匙串写入会失败（-34018）。
-    /// 没有兜底的话，「记住密码」会静默失效——用户只能发现「它又忘了」。
     func testKeychainStoreFallsBackWhenTheEntitlementIsMissing() throws {
-        // 只看 `perform` 的**方法体**：
-        // ① 注释里提一句「会返回 errSecMissingEntitlement」不代表真的兜了底；
-        // ② 别处的同名符号也不能替这段背书 —— 查询策略里也判了一次
-        //    「缺 entitlement 就换层」，全文 `contains` 会被它蒙对。
         let body = try braceBalancedBlock(in: try contents("Sources/FlashFindCore/KeychainSecretStore.swift"),
                                           anchor: "private func perform(")
         XCTAssertTrue(body.contains("errSecMissingEntitlement"),
@@ -83,27 +68,18 @@ final class ReleaseBackendTests: XCTestCase {
                       "兜底要真的切换后端（记住这次降级），不能只是把失败吞掉")
     }
 
-    /// 文件后端不许删：迁移读取还要用它。
-    ///
-    /// 2026-10-28：FlashFindCLI 随自研服务端线一起删除，原先「CLI 落盘方式」的
-    /// 断言一并移除；文件后端本身仍服务于明文迁移读取。
     func testFileBackendIsStillAvailableForMigrationAndTools() throws {
         XCTAssertTrue(FileManager.default.fileExists(
             atPath: clientRoot.appendingPathComponent("Sources/FlashFindCore/FileSecretStore.swift").path),
             "文件后端是迁移源的落点，不能删")
     }
 
-    /// 身份绑定真的接进了保存路径：只在读取侧校验是不够的，写的时候就得带上。
     func testSavesCarryTheIdentity() throws {
         let text = try contents("Sources/FlashFindCore/CredentialStore.swift")
         XCTAssertTrue(text.contains("CredentialEnvelope.wrap"),
                       "保存路径没封身份：写进去的凭据将来无法判断它属于哪个目标")
     }
 
-    /// 从锚点开始的**花括号**块（方法体），配平取整段。
-    ///
-    /// 与 `MCPBoundaryTests` 里那份同名实现是同一份逻辑，各自拷一份：
-    /// 测试类之间不共享 helper，避免一处改动牵连两个不相干的判据。
     private func braceBalancedBlock(in text: String, anchor: String) throws -> String {
         guard let hit = text.range(of: anchor) else { throw BlockNotFound(anchor: anchor) }
         guard let open = text[hit.upperBound...].firstIndex(of: "{") else {

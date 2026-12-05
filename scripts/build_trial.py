@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 """Build/sign/package a real trial app. Never launches or installs it."""
 from pathlib import Path
-import argparse, datetime, hashlib, json, os, plistlib, re, shutil, subprocess
+import argparse
+import build_identity, datetime, hashlib, json, os, plistlib, re, shutil, subprocess
 
 # 本脚本住在 scripts/ 下，往上两级才是 client/。
 # 不要在这里写任何本机绝对路径：仓库要在别人机器上照样能编。
@@ -40,6 +41,12 @@ parser.add_argument('--icon', help='UI-delivered .icns inside project, matching 
 parser.add_argument('--release', action='store_true',
                     help='Package a release build: app is named after CFBundleDisplayName '
                          '(no version suffix) and CFBundleShortVersionString must look like 1.2 or 1.2.3')
+parser.add_argument('--trial', action='store_true',
+                    help='打试用隔离包：bundle id 改为 com.flashfind.v2.trial（Helper 同步加 .mcp），'
+                         'Info.plist 带 FlashFindAcceptanceRecording=1 走内存偏好。'
+                         '与已安装正式版隔离偏好/钥匙串/MCP socket/全局快捷键；'
+                         '代价是新 bundle id 会重新弹 TCC 授权、LaunchServices 多一个同名来源，'
+                         '见 projects/nasuser/tasks/2026-12-03-trial-hotkey-conflict.md 回执')
 parser.add_argument('--reuse-mynas-resources',
                     help='复用一份已交付的 Resources/MyNAS（源码未变的重制场景，例如只改 DMG 布局）。'
                          'Dart AOT 重编不保证字节可复现，重编会让 app 本体与已发布包不一致；'
@@ -86,6 +93,8 @@ elif not args.app_from_zip:
     raise SystemExit('--scratch and --temporary-alias are required for a source build')
 if args.app_from_zip and icon:
     raise SystemExit('--icon is not used with --app-from-zip; the reused app keeps its own icon')
+if args.trial and args.app_from_zip:
+    raise SystemExit('--trial and --app-from-zip are exclusive: a reused app keeps its original bundle id')
 out.mkdir(parents=True, exist_ok=False)
 record = {'task': 'PM-CLI-004', 'date': '2026-10-08', 'functional_tests': '包本身未执行安装后完整验收；源码回归见交付记录', 'commands': []}
 
@@ -139,7 +148,7 @@ def inputs():
              # HelperInfo.plist 是**链接期输入**（嵌进 flashfind-mcp 的 __TEXT,__info_plist），
              # 不进这份清单的话，「只改 Helper 版本号」会被判成「源码没变」而漏掉重新构建。
              client / 'Resources/Packaging/HelperInfo.plist',
-             client / 'Resources/Brand/ShanXunMenuIcon.png', client / 'Resources/Brand/ShanXunMenuIcon@2x.png', client / 'Resources/dmg-ds-store', Path(__file__).resolve()] + glyph_paths + list((client / 'Resources/Onboarding').rglob('*'))
+             client / 'Resources/Brand/ShanXunMenuIcon.png', client / 'Resources/Brand/ShanXunMenuIcon@2x.png', client / 'Resources/dmg-ds-store', Path(__file__).resolve()] + glyph_paths
     if icon:
         paths.append(icon)
     return {str(p.relative_to(project)): sha(p) for p in sorted(paths) if p.is_file()}
@@ -162,8 +171,30 @@ def run(command, name, required=True, env=None):
 # 组装、签名、目录核对、证据记录都引用它——四处各写一遍字面量，改一处漏三处。
 HELPER_NAME = 'flashfind-mcp'
 
+PRODUCTION_BUNDLE_ID = 'com.flashfind.v2'
+TRIAL_BUNDLE_ID = 'com.flashfind.v2.trial'
 
-def helper_packaging_identity():
+
+def trial_identity(app_info, helper_info):
+    """把正式版身份改造成试用隔离身份。
+
+    ★ 改的是**打包时的 plist 字典**，不是仓库里的 Info.plist/HelperInfo.plist：
+      仓库那份必须永远是正式版身份（结构测试钉着它不含 "trial"）。
+    ★ Helper 那份在**链接前**写成临时文件并通过 `FF_HELPER_INFO_PLIST` 传给
+      Package.swift，让嵌进 Mach-O 的 `__TEXT,__info_plist` 也带上 trial id；
+      Helper 用它派生 MCP socket 路径，不换就会去连正式版的 socket。
+    """
+    patched = dict(app_info)
+    patched['CFBundleIdentifier'] = TRIAL_BUNDLE_ID
+    # 内存偏好 + 不碰钥匙串（前置任务已经实现的行为，这里把它固化成出包标记）
+    patched['FlashFindAcceptanceRecording'] = '1'
+    patched['FlashFindTrialBuild'] = True
+    helper = dict(helper_info)
+    helper['CFBundleIdentifier'] = TRIAL_BUNDLE_ID + '.mcp'
+    return patched, helper
+
+
+def helper_packaging_identity(helper_info=None):
     """两份 plist 必须同版本；返回 Helper 的那份字典。
 
     链接期嵌进 `flashfind-mcp` 的是 `Resources/Packaging/HelperInfo.plist`，它一旦
@@ -172,7 +203,7 @@ def helper_packaging_identity():
     只有客户端握手时那行 `serverInfo.version` 是错的。所以构建前先硬卡。
     """
     app_info = plistlib.loads((client / 'Resources/Packaging/Info.plist').read_bytes())
-    helper_info = plistlib.loads((client / 'Resources/Packaging/HelperInfo.plist').read_bytes())
+    helper_info = helper_info or plistlib.loads((client / 'Resources/Packaging/HelperInfo.plist').read_bytes())
     for key in ('CFBundleShortVersionString', 'CFBundleVersion'):
         if app_info.get(key) != helper_info.get(key):
             raise SystemExit('HelperInfo.plist %s=%r does not match Info.plist %r; '
@@ -282,37 +313,6 @@ def sign_arguments(path):
 
 
 
-def app_identity(info):
-    """从 Info.plist 推交付身份：应用名、归档文件名主干、短版本、构建号。
-
-    正式版与试用版共用这一处——「包名 == Info.plist 版本 == 磁盘版本」只在这里装配。
-    """
-    version = info['CFBundleShortVersionString']
-    build_number = info['CFBundleVersion']
-    if args.release:
-        # 正式版身份：短版本必须形如 1.0 或 1.0.0，且不得再带 trial 字样——
-        # 防的是「改了版本号忘了把 -trial.N 摘掉」，那种包会被当成正式版发出去。
-        if not re.fullmatch(r'\d+(\.\d+){1,2}', version) or not build_number.isdecimal():
-            raise SystemExit('Unexpected release identity')
-        # 应用名不带版本号：`闪寻.app`，与 CFBundleDisplayName 一致。
-        # 版本号只落在归档文件名与 Info.plist 里，Finder 里看到的就是干净的名字。
-        app_name = info.get('CFBundleDisplayName') or '闪寻'
-        return app_name, '%s-%s' % (app_name, version), version, build_number
-    if not version.startswith('2.0.0-trial.') or not build_number.isdecimal():
-        raise SystemExit('Unexpected trial identity')
-    app_name = 'FlashFind-%s-build%s' % (version, build_number)
-    return app_name, app_name, version, build_number
-
-
-def verify_mynas_runtime(app):
-    modes = {}
-    for component in ('bin/mynas-core', 'native/TrustHTTP'):
-        path = app / 'Contents/Resources/MyNAS' / component
-        if not path.is_file() or not os.access(path, os.X_OK):
-            raise SystemExit('MyNAS runtime missing or not executable: ' + component)
-        modes[component] = oct(path.stat().st_mode & 0o777)
-    return modes
-
 
 def finalize():
     """收口：源文件在交付时没被动过、签名验过、DMG 内容真挂载核对过，才算 complete。"""
@@ -398,7 +398,12 @@ def package_dmg(app, readme, app_name, file_stem):
                            for p in sorted(stage.iterdir(), key=lambda q: q.name)}
 
     dmg = out / (file_stem + '-' + args.arch + '.dmg')
-    volname = ('闪寻 ' + version) if args.release else ('FlashFind Trial ' + build_number)
+    # 试用包用可区分的卷名：同名同版本的正式版 DMG 同时存在时，
+    # 挂载点会被系统加上 " 1" 后缀，卷标也得能对上是哪一个包。
+    if args.trial:
+        volname = '闪寻试用 ' + version
+    else:
+        volname = ('闪寻 ' + version) if args.release else ('FlashFind Trial ' + build_number)
     dmg.unlink(missing_ok=True)
     run(['hdiutil', 'create', '-volname', volname, '-srcfolder', str(stage),
          '-format', 'UDZO', '-ov', str(dmg)], 'dmg')
@@ -440,7 +445,7 @@ def package_dmg(app, readme, app_name, file_stem):
             problems.append('layout .DS_Store missing from the volume')
         if problems:
             raise SystemExit('DMG contents check failed: ' + '; '.join(problems))
-        record['mounted_mynas_runtime'] = verify_mynas_runtime(root / app.name)
+        record['mounted_mynas_runtime'] = build_identity.verify_mynas_runtime(root / app.name)
         record['dmg_contents_verified'] = True
     finally:
         run(['hdiutil', 'detach', str(root), '-force'], 'dmg-inspect-detach', required=False)
@@ -473,13 +478,13 @@ def repack_from_zip():
            'source-signature-verification', required=False).returncode:
         raise SystemExit('reused app does not verify; refusing to package it')
     info = plistlib.loads((source_app / 'Contents/Info.plist').read_bytes())
-    app_name, file_stem, version, build_number = app_identity(info)
+    app_name, file_stem, version, build_number = build_identity.app_identity(info, release=args.release)
     # 名字必须与源包身份一致，否则「只是重做包装」这句话就不成立。
     if source_app.name != app_name + '.app':
         raise SystemExit('reused app is named %s, identity says %s.app' % (source_app.name, app_name))
     app = out / source_app.name
     shutil.copytree(source_app, app)
-    record['mynas_runtime'] = verify_mynas_runtime(app)
+    record['mynas_runtime'] = build_identity.verify_mynas_runtime(app)
     # 「原样搬过来」也要核一遍：1.1.2 起 `Contents/Helpers/flashfind-mcp` 是对外承诺，
     # 拿一份缺 Helper 的旧 zip 重做 DMG，会做出一个「AI 设置页告诉你路径、路径却是空」的包。
     record['helper'] = {'path_in_app': 'Contents/Helpers/' + HELPER_NAME,
@@ -542,7 +547,28 @@ record['tmpdir_kept_default'] = env.get('TMPDIR', '')
 #   而不是让同一次 commit 在不同日期构建出不同依赖图（§12 的可复现要求）。
 # ★ Helper 的身份必须在**链接之前**核对：嵌进二进制的是 HelperInfo.plist，
 #   两份分叉时链接照样成功，错误只会在客户端握手时露出来。
-helper_info = helper_packaging_identity()
+app_info = plistlib.loads((client / 'Resources/Packaging/Info.plist').read_bytes())
+committed_helper_info = plistlib.loads((client / 'Resources/Packaging/HelperInfo.plist').read_bytes())
+if args.trial:
+    app_info, helper_info = trial_identity(app_info, committed_helper_info)
+    # 链接期嵌进 Helper 二进制的是这份临时 plist，不是仓库那份。
+    helper_plist = out / 'HelperInfo.trial.plist'
+    helper_plist.write_bytes(plistlib.dumps(helper_info))
+    env['FF_HELPER_INFO_PLIST'] = str(helper_plist)
+    record['trial_identity'] = {
+        'bundle_id': TRIAL_BUNDLE_ID,
+        'production_bundle_id': PRODUCTION_BUNDLE_ID,
+        'helper_bundle_id': helper_info['CFBundleIdentifier'],
+        'in_memory_preferences': True,
+        'keychain_service': TRIAL_BUNDLE_ID + '.credentials',
+        'mcp_socket': 'mcp-trial.sock',
+        'tcc_note': '新 bundle id 会在首次触发 TCC 时重新弹授权框（导览内不触发）；'
+                    'LaunchServices 里会多一个同名来源，出包后需 DSH 实机走查',
+    }
+    record['build_environment']['FF_HELPER_INFO_PLIST'] = 'HelperInfo.trial.plist'
+else:
+    helper_info = committed_helper_info
+helper_info = helper_packaging_identity(helper_info)
 # SwiftPM 已没有 `--arch`（只在 Xcode 构建系统里存在）；交叉编译用 `--triple`。
 arch_flags = [] if args.arch == 'arm64' else ['--triple', 'x86_64-apple-macosx13.0']
 run(['swift', 'build', '--package-path', str(client), '--scratch-path', str(scratch), '-c', 'release',
@@ -552,8 +578,8 @@ if record['sources_before'] != record['sources_after']:
     save(); raise SystemExit('Source changed during compile; artifact not packaged')
 bin_root = release_dir(scratch)
 binary = bin_root / 'FlashFind2App'
-info = plistlib.loads((client / 'Resources/Packaging/Info.plist').read_bytes())
-app_name, file_stem, version, build_number = app_identity(info)
+info = app_info
+app_name, file_stem, version, build_number = build_identity.app_identity(info, release=args.release)
 app = out / (app_name + '.app')
 macos = app / 'Contents/MacOS'
 macos.mkdir(parents=True)
@@ -566,10 +592,6 @@ shutil.copyfile(binary, macos / 'FlashFind2App')
 #   必须在**签名之前** strip：签完再动二进制，`codesign --verify` 立刻报封存不符。
 run(['strip', '-S', str(macos / 'FlashFind2App')], 'strip-app')
 
-# 首次运行教学：离线 HTML 随包分发，不依赖开发机路径。
-onboarding_source = client / 'Resources/Onboarding'
-shutil.copytree(onboarding_source, app / 'Contents/Resources/Onboarding')
-record['onboarding_html_sha256'] = sha(app / 'Contents/Resources/Onboarding/search-demo.html')
 
 # MCP Helper：`Contents/Helpers/flashfind-mcp`。
 #
@@ -591,7 +613,7 @@ shutil.copyfile(helper_binary, helpers / HELPER_NAME)
 run(['strip', '-S', str(helpers / HELPER_NAME)], 'strip-helper')
 record['helper']['path_in_app'] = 'Contents/Helpers/' + HELPER_NAME
 record['helper']['entries'] = verify_helpers_directory(app)
-info = plistlib.loads((client / 'Resources/Packaging/Info.plist').read_bytes())
+info = app_info
 if info.get('FlashFindUIOnlyPreview'):
     raise SystemExit('Refusing to package UI fixture app as production')
 icon_name = info.get('CFBundleIconFile')
@@ -679,10 +701,11 @@ for component in ('bin/mynas-core', 'native/TrustHTTP'):
     # 复用资源可能带着 0644 权限；必须先恢复运行权限，再签名封存。
     (app / 'Contents/Resources/MyNAS' / component).chmod(0o755)
     run(sign_arguments(app / 'Contents/Resources/MyNAS' / component), 'sign-' + Path(component).name)
-record['mynas_runtime'] = verify_mynas_runtime(app)
+record['mynas_runtime'] = build_identity.verify_mynas_runtime(app)
 (app / 'Contents/Info.plist').write_bytes(plistlib.dumps(info))
 record.update(version=info['CFBundleShortVersionString'], build=info['CFBundleVersion'], app=str(app),
-              channel='release' if args.release else 'trial', architecture=args.arch, minimum_macos='13.0',
+              channel='trial' if args.trial else ('release' if args.release else 'trial'),
+              architecture=args.arch, minimum_macos='13.0',
               signing_identity=args.identity,
               hardened_runtime=args.identity != '-')
 # ★ 先签 Helper，再签主 App：主 App 的签名把 `Contents/` 下每个文件的内容纳入封存，
@@ -702,7 +725,15 @@ if verify.returncode:
 # 签名之后核架构：四个 Mach-O 任一另一种架构，包就是「装得上、某功能永远失败」。
 verify_architectures(app)
 readme = out / '安装前说明.txt'
-if args.release:
+if args.trial:
+    # 试用包绝不能写成「正式发布版」——DSH 就是用 `--release` 打的试用包，
+    # 旧文案会误导复核人把它当成正式版身份。
+    readme.write_text(
+        f'闪寻 {version}（构建 {build_number}）\n'
+        f'试用隔离包：bundle id {TRIAL_BUNDLE_ID}，内存偏好；与已安装的正式版共用快捷键时，'
+        f'仅本试用包响应演示面板。\n'
+        f'未Developer ID签名或公证；本包不安装或修改NAS服务。\n', encoding='utf-8')
+elif args.release:
     # 正式版只写版本号：构建号是内部序号，同一个 1.0.1 会为修 bug 重打若干次，
     # 写进交付给用户的说明里只会让人来问「19 是什么意思」。构建号仍在
     # build-record.json 与 Info.plist 里，用于追溯。

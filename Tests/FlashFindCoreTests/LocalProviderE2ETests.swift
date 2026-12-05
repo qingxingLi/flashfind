@@ -2,37 +2,9 @@ import XCTest
 import CryptoKit
 @testable import FlashFindCore
 
-/// Phase 6.3b-2：**Local 真 Provider 端到端**。
-///
-/// 与 6.3b-1 的差别只有一个，但它就是本阶段的存在理由：
-/// 那些测试的「结果从哪来」是替身（FakeProvider / StubProvider），
-/// 这里换成了**真的 `LocalSearchProvider` → `LocalFolderSearch`**——
-/// 临时目录里真建文件、真枚举、真返回 `SearchResult`，其余整条链路
-/// （`RoutingAuthorityService` → `ToolRouter` → `PermissionPolicy` →
-/// snapshot handle → `SearchScheduler` → `RelativePath.canonical` →
-/// `FileID.make` → ranking → `LocateResponse` → wire）原样走。
-///
-/// 硬 Gate 用 **LocalFolderSearch + 临时目录**，不用 Spotlight 当唯一 Gate：
-/// Spotlight 索引有异步延迟，失败时区分不了「链路错」和「mds 还没索引到」
-/// （Spotlight 只留一条 smoke，见文件末尾）。
-///
-/// 复审锁的九点全部落在这里：
-/// ① golden file_id（测试内独立 SHA-256，不调 `FileID.make`）；
-/// ② `relative_path` 是相对 `/` 的词法路径、无前导斜杠；
-/// ③ `source_id` 正确（`local_mac`）；
-/// ④ owner == wire 请求派生的 MCP owner；
-/// ⑤ 同 owner `supersedePrevious=false`；
-/// ⑥ limit=N 的生产执行真的观察到第 N+1 条（provider 没有先截 N）；
-/// ⑦ MCP locate 与 `.ui` 请求并发不互相 cancel；
-/// ⑧ 两个 MCP 请求同 source 排队但不互相 cancel；
-/// ⑨ provider failed / cancelled 不许变成「成功但 results=[]」。
 @MainActor
 final class LocalProviderE2ETests: XCTestCase {
 
-    // MARK: - 装配
-
-    /// 包装真 `LocalSearchProvider` 的观察层。它**只记录、只透传**：
-    /// 搜索与取消全部委托给内层的真 provider，自己不产生任何事件。
     private final class ObservedLocalProvider: SearchProvider, @unchecked Sendable {
         let source: SearchSource
         private let inner: LocalSearchProvider
@@ -62,7 +34,6 @@ final class LocalProviderE2ETests: XCTestCase {
         }
     }
 
-    /// GUI 那一侧的事件收集（等终态用）。
     private final class RecordedEvents: @unchecked Sendable {
         private(set) var states: [ProviderSearchState] = []
         private(set) var results: [SearchResult] = []
@@ -94,7 +65,6 @@ final class LocalProviderE2ETests: XCTestCase {
         try? FileManager.default.removeItem(atPath: root)
     }
 
-    /// 一套完整装配：真 provider（已观察包装）+ 真调度器 + 真权威端 + 真 socket。
     private func assemble(folders: [URL]) throws
         -> (provider: ObservedLocalProvider, scheduler: SearchScheduler, link: UnixSocketAuthorityLink) {
         let local = LocalSearchProvider()
@@ -131,13 +101,8 @@ final class LocalProviderE2ETests: XCTestCase {
 
     private struct NotSuccess: Error {}
 
-    /// ★ **独立的 golden 计算**：不调 `FileID.make`，按方案 §4.6 的前像公式
-    /// 直接算 SHA-256。产品实现要是改了公式（或 `RelativePath.canonical`
-    /// 偷偷改了语义），这里第一个红。
-    /// 前像：`utf8(source_id) + 0x1F + "path:" + utf8(NFC(相对路径))`，取前 128 位。
     private func goldenFileID(sourceID: String, absolutePath: String) -> String {
-        // RelativePath.canonical 的独立实现（本测试只造无 `..`、无尾随斜杠的路径）：
-        // 剥前导斜杠、消空段、NFC。
+
         let rel = absolutePath.split(separator: "/", omittingEmptySubsequences: true)
             .joined(separator: "/").precomposedStringWithCanonicalMapping
         var preimage = Data(sourceID.utf8)
@@ -148,7 +113,6 @@ final class LocalProviderE2ETests: XCTestCase {
         return "ff1_" + String(digest.prefix(32))
     }
 
-    /// 等 GUI 那一路落终态（主 actor 让出，emit 才有机会跑）。
     private func waitForTerminal(_ events: RecordedEvents) async throws {
         for _ in 0..<1500 {
             if events.terminal != nil { return }
@@ -157,24 +121,9 @@ final class LocalProviderE2ETests: XCTestCase {
         XCTFail("GUI 搜索 15 秒没有落终态：\(events.states)")
     }
 
-    // MARK: - ①②③④ 全链路 + golden 身份
-
-    /// 真文件穿过整条链路，`file_id` 与**独立计算**的 golden 一致，
-    /// `relative_path` 是相对 `/` 的词法路径（无前导斜杠）。
-    ///
-    /// 注意 relative_path 的形态：根 = `/`（复审拍板，只适用于 `local_mac`），
-    /// 所以临时目录里的文件返回的是 `…/ff-e2e-xxx/目录/年度报告.pdf` 这样的词法路径——
-    /// **`tmp` 一段保留在路径里**。这就是「整台 Mac」该有的样子。
-    ///
-    /// ★ golden 的路径基准来自**测试自己的独立枚举**（`FileManager.enumerator`，
-    /// 与产品实现互不调用）：`/tmp` 在 macOS 上是 `/private/tmp` 的符号链接，
-    /// `resolvingSymlinksInPath()` 对它的结果不稳定（实测两次 run 两种形态），
-    /// 不能当基准；而 `LocalFolderSearch` 的身份口径是 enumerator 给的词法路径。
-    /// 独立观察锁的是 **FileID 公式**（哈希前像、NFC、128 位截断）；
-    /// 路径形态契约由第 ② 断言（无前导斜杠、与 fixture 同前缀）单独守。
     func testALocalFolderFileComesBackWithAGoldenFileIDThroughTheWholeStack() async throws {
         try touch("目录A/年度报告.pdf")
-        // 独立枚举：拿到 fixture 文件的词法绝对路径（不受我们传入的 /tmp 形态影响）。
+
         let finder = FileManager.default.enumerator(at: URL(fileURLWithPath: root),
                                                     includingPropertiesForKeys: nil)
         var observed: String?
@@ -202,7 +151,6 @@ final class LocalProviderE2ETests: XCTestCase {
                        goldenFileID(sourceID: "local_mac", absolutePath: absolute),
                        "① 与独立计算的 golden 一致")
 
-        // ④ owner 由 wire 请求派生：不是 .ui，而且这个请求确实到达了真 provider。
         XCTAssertEqual(provider.owners.count, 1, "一次 locate 只许打到 provider 一次")
         guard case .mcp(let session) = provider.owners[0] else {
             return XCTFail("MCP locate 的 owner 必须是 .mcp，实际 \(provider.owners[0])")
@@ -210,12 +158,6 @@ final class LocalProviderE2ETests: XCTestCase {
         XCTAssertFalse(session.isEmpty)
     }
 
-    // MARK: - ⑥ limit+1 在生产路径上（provider 没先截 N）
-
-    /// 6 个真文件、请求 limit=2：`truncated=true` **只能**来自执行层真的观察到
-    /// 第 3 条合格候选。如果有人把执行层改回 `prefix(2)`、或让 provider 先截 2 条，
-    /// 观察不到第 3 条，`truncated` 就会错成 false。
-    /// （provider 侧的 `LocalFolderSearch` 自带上限 200，不会截这 6 个文件。）
     func testSixRealFilesWithLimitTwoProveTheExecutorObservedTheThird() async throws {
         for i in 1...6 { try touch("batch/年报\(i).pdf") }
         let (_, _, link) = try assemble(folders: [URL(fileURLWithPath: root)])
@@ -229,11 +171,6 @@ final class LocalProviderE2ETests: XCTestCase {
         XCTAssertEqual((body["results"] as? [[String: Any]])?.count, 2)
     }
 
-    // MARK: - ⑦ MCP 与 .ui 并发不互相 cancel
-
-    /// MCP locate 在跑（真遍历临时目录，2000 个文件拖住它）时 GUI 提交一次
-    /// supersede 型请求：`.ui` 的取代**不许**跨 owner 扫到 MCP 那条。
-    /// 两者都必须拿到真结果；观察层一次 `cancel` 都不许看到。
     func testAUIRequestAndAnMCPLocateDoNotCancelEachOther() async throws {
         for i in 0..<2000 { try touch("noise/file\(String(format: "%04d", i)).dat") }
         try touch("目录A/年度报告.pdf")
@@ -241,7 +178,7 @@ final class LocalProviderE2ETests: XCTestCase {
 
         async let mcpOutcome = link.call(tool: "locate",
                                          arguments: ToolArguments(["query": .string("报告")]))
-        // 等 MCP 确实开跑（provider 被调到），再让 GUI 进来。
+
         for _ in 0..<1500 where provider.owners.isEmpty {
             try await Task.sleep(nanoseconds: 10_000_000)
         }
@@ -261,8 +198,6 @@ final class LocalProviderE2ETests: XCTestCase {
                       "GUI 那条也要拿到结果：\(gui.results.map(\.name))")
     }
 
-    // MARK: - ⑧ 两个 MCP 请求同 source 排队不互相 cancel
-
     func testTwoConcurrentMCPLocatesOnOneSourceBothFinish() async throws {
         try touch("目录A/年度报告.pdf")
         let (provider, _, link) = try assemble(folders: [URL(fileURLWithPath: root)])
@@ -274,8 +209,7 @@ final class LocalProviderE2ETests: XCTestCase {
         let bodies = try [located(try await first), located(try await second)]
 
         XCTAssertEqual(provider.owners.count, 2)
-        // 每条 wire 请求一个独立 owner；同 source 上它们排队（LocalFolderSearch 同一
-        // provider 实例串行处理），谁也不许取消谁。
+
         XCTAssertNotEqual(provider.owners[0], provider.owners[1],
                           "两条 wire 请求不许共享一个 owner")
         XCTAssertTrue(provider.cancelCalls.isEmpty,
@@ -286,10 +220,6 @@ final class LocalProviderE2ETests: XCTestCase {
         }
     }
 
-    // MARK: - ⑨ failed / cancelled 不许变成空成功
-
-    /// provider 直接失败（一个文件夹都没配）：wire 上必须是 `source_unavailable`，
-    /// **不是** `{"results": []}` 那种空成功。
     func testAProviderFailureIsNotAnEmptySuccess() async throws {
         let (provider, _, link) = try assemble(folders: [])
 
@@ -303,16 +233,8 @@ final class LocalProviderE2ETests: XCTestCase {
         XCTAssertTrue(provider.cancelCalls.isEmpty, "failed 不是 cancelled")
     }
 
-    // MARK: - Spotlight smoke（辅助 Gate，不绑 CI 语义）
-
-    /// 真实系统索引的 smoke：整条链路对「整台 Mac」也通。
-    ///
-    /// ★ 只冒烟不断言时序：mds 有异步延迟，断言「非空结果」会把 CI 绑在
-    /// 系统索引状态上。这里允许三种可解释结局：
-    /// 成功（索引正常）／`timeout`（mds 慢，skip）／`failed`（本机索引不可用，skip）。
-    /// 任何其它失败码（`source_unavailable` 等）仍然是链路问题，照常红。
     func testSpotlightSmokeOnTheWholeMac() async throws {
-        // smoke 单独起一个 spotlight 模式的装配（其余用例都走 selectedFolders）。
+
         let spotlight = LocalSearchProvider()
         spotlight.mode = .spotlight
         let observed = ObservedLocalProvider(spotlight)
@@ -334,8 +256,7 @@ final class LocalProviderE2ETests: XCTestCase {
         switch outcome {
         case .success(let json):
             let body = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
-            // Safari 在整台 Mac 上远不止 3 个匹配，`truncated=true` 才是对的；
-            // 这里只断言窗口与返回条数自洽，**不**断言有没有结果（mds 时序不进 CI）。
+
             let hits = (body["results"] as? [[String: Any]]) ?? []
             XCTAssertLessThanOrEqual(hits.count, body["limit_applied"] as? Int ?? 0)
             if body["truncated"] as? Bool == true {

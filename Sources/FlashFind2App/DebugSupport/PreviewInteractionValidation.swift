@@ -2,16 +2,6 @@
 
 import AppKit
 
-/// 合成按键事件、跑一遍键盘链路，验证原生事件投递在 UI 包里是真的通的。
-///
-/// 这是**开发期的证据采集设施**，不是产品功能：它会往包外写 Evidence JSON、
-/// 会往面板里投递合成按键。正式包里不该有它，所以整个文件包在 `#if DEBUG`
-/// 下——Release 构建（`swift build -c release`）连编译都不会编进去。
-///
-/// 注意别把 `AppEnvironment.isPreview` 那 40 多处守卫也照这个办法隔离：
-/// 那些是**安全网**（防止误打 preview 标记的包被当生产用），Release 里恒为
-/// false、编译器会消掉。为了「隔离」去给每一处补生产分支，等于把安全网拆薄，
-/// 方向是反的。
 @MainActor
 enum PreviewInteractionValidation {
     static func run(panel: NSPanel, model: AppModel) {

@@ -1,24 +1,22 @@
 import Foundation
 import Darwin
 
-/// WebDAV 的远端目录与本机挂载点。
 public struct WebDAVMountCandidate: Sendable {
     public let endpoint: URL
     public let mountRoot: URL
-    /// 用于匹配挂载的登录账号，不保存口令。
     public let username: String?
 
-    /// 只有 /dav 根及其子目录对应 OpenList 的搜索路径。
-    public var isDAVEndpoint: Bool {
-        let path = endpoint.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        return path == "dav" || path.hasPrefix("dav/")
+    private var davPath: String {
+        endpoint.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
     }
 
-    /// /dav 后的逻辑根；空值表示整站。
+    public var isDAVEndpoint: Bool {
+        davPath == "dav" || davPath.hasPrefix("dav/")
+    }
+
     public var logicalRoot: String {
-        let path = endpoint.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        guard path == "dav" || path.hasPrefix("dav/") else { return path }
-        return String(path.dropFirst(3))
+        guard davPath == "dav" || davPath.hasPrefix("dav/") else { return davPath }
+        return String(davPath.dropFirst(3))
     }
 
     public init(endpoint: URL, mountRoot: URL) {
@@ -42,8 +40,6 @@ public struct WebDAVMountCandidate: Sendable {
         self.username = username.flatMap { $0.isEmpty ? nil : $0 }
     }
 
-    /// 先匹配站点，再匹配同账号的唯一主机，最后匹配协议和端口相同的唯一匿名根挂载。
-    /// 不用 DNS 认亲：代理可能返回虚拟 IP；候选不唯一时回退网页。
     public static func matching(origin: WebOrigin, preferredUser: String?,
                                 in mounts: [Self]) -> [Self] {
         let exact = mounts.filter { origin.admits($0.endpoint) }

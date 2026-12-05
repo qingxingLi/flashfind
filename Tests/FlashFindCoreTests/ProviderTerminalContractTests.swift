@@ -1,25 +1,10 @@
 import XCTest
 @testable import FlashFindCore
 
-/// Provider 终态契约（v0.8 新增，对应方案 §1.6.5）。
-///
-/// 契约只有一句：**一次 `search` 调用，在它 return 之前，必须已经发出恰好一个
-/// `isTerminal` 的事件。**
-///
-/// 为什么要单独一个文件守着：这条契约以前只写在注释里，而三处实现在暗中分叉——
-/// 本机侧把 `isComplete` 当「结果有没有收全」，取消路径又默认 `false`，
-/// 于是同一个 `.cancelled` 终态在「排队被取消」与「在跑被取消」下取值不同；
-/// 更糟的是两个真 Provider 的 `cancel()` **根本不发终态**，`search()` 返回时
-/// 沉默退出。上层 `SearchCompletionTracker` 会把这种来源一直记在 pending 里，
-/// 界面永久「正在搜索」。
-///
-/// 这些用例全是确定性的：目录真建、桥接层用闸门暂停，不靠 sleep 赌时序。
 @MainActor
 final class ProviderTerminalContractTests: XCTestCase {
 
-    // MARK: - 断言
 
-    /// 一次请求必须恰好一个终态，且终态是最后一条。
     private func assertExactlyOneTerminal(_ events: [ProviderEvent],
                                           expected: ProviderSearchState? = nil,
                                           file: StaticString = #filePath, line: UInt = #line) {
@@ -49,15 +34,12 @@ final class ProviderTerminalContractTests: XCTestCase {
         XCTFail("等待超时：\(what)", file: file, line: line)
     }
 
-    // MARK: - 本机来源
 
     private var scratchRoot: URL {
         FileManager.default.temporaryDirectory
             .appendingPathComponent("ff2-contract-\(UInt32.random(in: 0..<UInt32.max))", isDirectory: true)
     }
 
-    /// 建一个 `depth × perDir` 的目录树。数量不是凑数：取消窗口必须真实存在，
-    /// 否则「取消 → 仍是终态」的断言会退化成「跑完了 → 终态」。
     private func makeTree(at root: URL, depth: Int, perDir: Int) throws {
         for d in 0..<depth {
             let dir = root.appendingPathComponent("layer-\(d)", isDirectory: true)
@@ -68,7 +50,6 @@ final class ProviderTerminalContractTests: XCTestCase {
         }
     }
 
-    /// 正常跑完：恰好一个终态，且是 `completed`。
     func testLocalFolderSearchEmitsExactlyOneTerminal() async throws {
         let root = scratchRoot
         defer { try? FileManager.default.removeItem(at: root) }
@@ -87,10 +68,6 @@ final class ProviderTerminalContractTests: XCTestCase {
         XCTAssertFalse(events.last?.resultsIncomplete ?? true, "没触到上限时不该标成不完整")
     }
 
-    /// ★ 取消之后仍然必须有一个终态。
-    ///
-    /// 旧实现：`cancel` 把 `active` 置空 → `search()` 的每条分支都被
-    /// `guard active == queryID` 挡住 → **一条事件都不发**就返回了。
     func testLocalCancelStillEmitsExactlyOneTerminal() async throws {
         let root = scratchRoot
         defer { try? FileManager.default.removeItem(at: root) }
@@ -116,7 +93,6 @@ final class ProviderTerminalContractTests: XCTestCase {
                        "cancel 与 search 返回两处都可能发终态——必须仍然只有一个")
     }
 
-    // MARK: - 应用程序来源
 
     func testAppSearchEmitsExactlyOneTerminal() async {
         let p = AppSearchProvider(scan: { [] })
@@ -124,15 +100,12 @@ final class ProviderTerminalContractTests: XCTestCase {
         await p.search("设置", queryID: UUID()) { events.append($0) }
         assertExactlyOneTerminal(events, expected: .completed)
 
-        // 只有格式、没有关键词：走提前返回那条分支，同样只能有一个终态。
         var filtered = [ProviderEvent]()
         await p.search("报告 ppt", queryID: UUID()) { filtered.append($0) }
         assertExactlyOneTerminal(filtered, expected: .completed)
     }
 
-    // MARK: - NAS 来源
 
-    /// 闸门桥接层：`search` 停在「设备还没回包」，于是取消窗口是确定的。
     @MainActor private final class GatedBridge: MyNASBridgeTransport {
         var requests = [String]()
         private var gate: CheckedContinuation<Void, Never>?
@@ -167,8 +140,6 @@ final class ProviderTerminalContractTests: XCTestCase {
                         host: "192.168.1.96", port: 5001, username: "nasuser", scope: "/示例共享")
     }
 
-    /// 在飞时被取消：必须补发恰好一个 `.cancelled`，并且取消之后 `search` 返回时
-    /// **不能**再补第二个。
     func testNASCancelEmitsExactlyOneTerminalAndNeverTwice() async throws {
         let bridge = GatedBridge()
         let p = NASSearchProvider(bridge: bridge, config: nasConfig(), port: 5001)
@@ -192,8 +163,6 @@ final class ProviderTerminalContractTests: XCTestCase {
         XCTAssertTrue(bridge.requests.contains("cancel"), "设备侧任务仍要尽力清掉")
     }
 
-    /// 正常完成：恰好一个终态；核心说「没收集全」时，这条信息走 `resultsIncomplete`，
-    /// 与「是否终态」彻底分开。
     func testNASCompletedEmitsOneTerminalAndKeepsIncompletenessSeparate() async throws {
         let bridge = GatedBridge()
         bridge.resultsComplete = false

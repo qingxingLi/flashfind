@@ -2,20 +2,6 @@ import AppKit
 import SwiftUI
 import FlashFindCore
 
-/// 首次启动引导。
-///
-/// 先完成初始化，在快捷键步骤用搜索浮窗演示操作。
-///
-/// 六步，每步只解决一件事：认识用途 → 设快捷键 → 开权限 → 选本地范围 →
-/// （可选）加网络存储 → 汇总 → 直接开始搜。
-///
-/// 几条自我约束：
-/// - **不出现实现细节**：没有 DSM / SMB / WebDAV / 端口 / API 这些词，
-///   地址与品牌识别交给添加来源的向导去问；
-/// - **能跳的都让跳**：权限、网络存储、快捷键试按都不是必须的，
-///   首次使用被卡在某一页是最坏的结果；
-/// - **不摆假状态**：每一步的「已完成」来自 `OnboardingProgress`，
-///   实时查真实配置（用户可能早就授过权、已经加过 NAS）。
 struct OnboardingView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var controller: OnboardingController
@@ -29,10 +15,12 @@ struct OnboardingView: View {
         }
         .frame(width: 720, height: 520)
         .background(Color(nsColor: .windowBackgroundColor))
-        // 用户是被我们送去系统设置里开权限的。回到闪寻时自己重查一次，
-        // 而不是让他回来点一个「我已经开好了」——那是在让用户替程序做检测。
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             controller.noteAppBecameActive()
+        }
+        .onChange(of: controller.step) { newStep in
+            guard newStep == .tour else { return }
+            OnboardingWindow.shared.playTourIfNeeded(model: model, controller: controller)
         }
     }
 
@@ -42,6 +30,8 @@ struct OnboardingView: View {
             WelcomeStep()
         case .shortcut:
             ShortcutStep(model: model, controller: controller)
+        case .tour:
+            TourStep()
         case .permissions:
             PermissionStep(revision: controller.activationRevision)
         case .localScope:
@@ -53,15 +43,12 @@ struct OnboardingView: View {
         }
     }
 
-    // MARK: - 底部：进度点 + 稍后 / 继续
 
-    /// 底部次要按钮的文案。`nil` 表示这一步不给「跳过」——
-    /// 「哪些步可跳过」这个判定在 Core（`OnboardingStep.canSkip`），
-    /// 这里只负责措辞。
     private var skipTitle: String? {
         guard controller.step.canSkip else { return nil }
         switch controller.step {
         case .welcome: return "稍后设置"
+        case .shortcut: return "跳过这一步"
         case .network: return "暂不添加"
         default: return "稍后"
         }
@@ -70,6 +57,7 @@ struct OnboardingView: View {
     private var primaryTitle: String {
         switch controller.step {
         case .welcome: return "开始"
+        case .shortcut: return "知道了，下一步"
         case .finish: return "完成"
         default: return "继续"
         }
@@ -104,22 +92,52 @@ struct OnboardingView: View {
     }
 
     private func primaryAction() {
-        if controller.step == .shortcut {
-            OnboardingWindow.shared.showSearchDemo()
-            return
-        }
         guard controller.step == .finish else { controller.advance(); return }
         controller.finish()
+        let handedOff = TrialHandoff.openInstalledAppIfNeeded()
         OnboardingWindow.shared.close()
-        // §「完成以后不要直接结束」：立刻把主搜索窗口打开并聚焦，
-        // 让第一次真实搜索就发生在引导结束的下一秒。
+        if handedOff { return }
         NSApp.activate(ignoringOtherApps: true)
-        // 引导走完直接接着看演示：在真实搜索面板上演，数据全是通用的。
-        TourRunner.shared.start(model: model)
     }
 }
 
-/// 引导各步共用的页头（图标 + 标题 + 一句说明 + 右上角「已完成」）。
+enum TrialHandoff {
+    static private(set) var isHandingOff = false
+
+    static func openInstalledAppIfNeeded() -> Bool {
+        let bundleID = AppIdentity.handoffBundleID(isTrial: AppIdentity.isTrial)
+        guard let installed = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID),
+              installed != Bundle.main.bundleURL else { return false }
+        isHandingOff = true
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
+        NSWorkspace.shared.openApplication(at: installed, configuration: configuration) { app, error in
+            Task { @MainActor in
+                if app != nil, error == nil {
+                    NSApp.terminate(nil)
+                } else {
+                    TrialHandoff.isHandingOff = false
+                }
+            }
+        }
+        return true
+    }
+}
+
+private struct TourStep: View {
+    var body: some View {
+        OnboardingPage(step: .tour) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("演示马上开始……")
+                    .font(.system(size: 15))
+                Text("会在真实的搜索窗上演一遍：输入、空格预览、筛选、钉住。演完自动回到设置。")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
 private struct OnboardingPage<Content: View>: View {
     let step: OnboardingStep
     var subtitle: String?
@@ -142,8 +160,6 @@ private struct OnboardingPage<Content: View>: View {
                     }
                 }
                 Spacer(minLength: 8)
-                // 重新运行引导时：这一步的真实配置已经达成了就如实说，
-                // 而不是假装用户还得再配一遍。
                 if satisfied {
                     Label("已完成", systemImage: "checkmark.circle.fill")
                         .font(.callout).foregroundStyle(.green)
@@ -159,7 +175,6 @@ private struct OnboardingPage<Content: View>: View {
     }
 }
 
-// MARK: - 01 欢迎
 
 private struct WelcomeStep: View {
     var body: some View {
@@ -181,7 +196,6 @@ private struct WelcomeStep: View {
     }
 }
 
-// MARK: - 02 快捷键
 
 private struct ShortcutStep: View {
     @ObservedObject var model: AppModel
@@ -189,84 +203,49 @@ private struct ShortcutStep: View {
 
     var body: some View {
         OnboardingPage(step: .shortcut,
-                       subtitle: "无论正在使用哪个应用，都可以通过快捷键打开搜索。",
+                       subtitle: "无论正在使用哪个应用，都可以按这个快捷键打开闪寻。",
                        satisfied: controller.currentStepSatisfied) {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 16) {
                 HStack(spacing: 14) {
                     Text("打开闪寻").font(.callout).foregroundStyle(.secondary)
                     Spacer(minLength: 8)
-                    Button {
-                        if model.isRecordingShortcut { model.cancelShortcutRecording() }
-                        else { model.beginShortcutRecording() }
-                    } label: {
-                        Text(model.isRecordingShortcut ? "按下组合键…" : model.globalShortcut.displayName)
-                            .font(.system(.title3, design: .rounded))
-                            .monospacedDigit()
-                            .frame(minWidth: 130)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.large)
-                    .help("点这里直接录制新的快捷键")
-                    .accessibilityIdentifier("onboarding-shortcut-record")
+                    Text(model.globalShortcut.displayName)
+                        .font(.system(.title3, design: .rounded))
+                        .monospacedDigit()
+                        .padding(.horizontal, 18).padding(.vertical, 8)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(Color(nsColor: .textBackgroundColor)))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(Color(nsColor: .separatorColor)))
+                        .accessibilityIdentifier("onboarding-shortcut-display")
                 }
 
-                HStack(spacing: 10) {
-                    Button("使用默认快捷键") { _ = model.resetGlobalShortcut() }
-                        .controlSize(.small)
-                        .accessibilityIdentifier("onboarding-shortcut-default")
-                    if model.isRecordingShortcut {
-                        Button("取消录制") { model.cancelShortcutRecording() }.controlSize(.small)
-                    }
-                }
+                Text("导览结束后这个快捷键就能用；以后也可以在菜单栏的「设置…」里修改。")
+                    .font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("onboarding-shortcut-hint")
 
-                // 被占用时不许静默接受，也不许把 OSStatus 抖给新用户看。
                 if let failure = failureMessage {
-                    Label(failure, systemImage: "exclamationmark.circle")
+                    Label(failure, systemImage: "info.circle")
                         .font(.callout).foregroundStyle(.orange)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("onboarding-shortcut-failure")
                 }
-
-                Divider()
-                trial
             }
         }
-        // 换了组合之后，上一次「试按成功」不再代表新的这一对。
-        .onChange(of: model.globalShortcut) { _ in controller.resetShortcutTrial() }
     }
 
-    /// 失败时的说法。
-    ///
-    /// 只报**真失败**：`shortcutStatus` 现在只在出问题时才有内容
-    ///（正常注册与保存成功都留空），但仍然要求 `available == false` 才显示，
-    /// 免得将来有人往里塞一句说明就变成一行红字吓人。
     private var failureMessage: String? {
         if model.shortcutRegistrationRefused { return OnboardingShortcutText.conflict }
         if !model.shortcutAvailable, !model.shortcutStatus.isEmpty { return model.shortcutStatus }
         return nil
     }
-
-    @ViewBuilder private var trial: some View {
-        if controller.shortcutWorked {
-            Label("快捷键可用", systemImage: "checkmark.circle.fill")
-                .foregroundStyle(.green)
-                .accessibilityIdentifier("onboarding-shortcut-worked")
-        } else {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("试一下：按 \(model.globalShortcut.displayName)").font(.callout)
-                Text("按一次打开搜索演示。也可以点击「继续」，快速看看搜索、预览、筛选与钉住。")
-                    .font(.caption).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .accessibilityIdentifier("onboarding-shortcut-trial")
-        }
-    }
 }
 
-// MARK: - 03 权限
 
 private struct PermissionStep: View {
-    /// 每次从系统设置切回闪寻都会变一次。用它当输入，逼这一页重算授权状态。
     let revision: Int
 
     private var granted: Bool { FullDiskAccess.isGranted }
@@ -304,7 +283,6 @@ private struct PermissionStep: View {
     }
 }
 
-// MARK: - 04 本地搜索范围
 
 private struct LocalScopeStep: View {
     @ObservedObject var model: AppModel
@@ -350,15 +328,12 @@ private struct LocalScopeStep: View {
                                 .help("从搜索范围里移除")
                             }
                         }
-                        // 只能通过系统的选择面板挑文件夹：手工输路径既容易打错，
-                        // 也没法确认那个目录到底存不存在。
                         Button("添加文件夹…") { model.addLocalFolder() }
                             .accessibilityIdentifier("onboarding-local-add-folder")
                     }
                     .padding(.leading, 24)
                 }
 
-                // 有问题才说话（Core 的 `LocalSearchText` 已经保证正常态为空）。
                 if !model.localSearchAvailabilityMessage.isEmpty {
                     Label(model.localSearchAvailabilityMessage, systemImage: "info.circle")
                         .font(.caption).foregroundStyle(.secondary)
@@ -378,19 +353,16 @@ private struct LocalScopeStep: View {
     private func apply(_ item: LocalScopeChoice) {
         choice = item
         model.localEnabled = item.enabled
-        // 关闭时不动 mode：用户关掉本机搜索不等于放弃挑好的方式。
         if item.enabled { model.setLocalSearchMode(item.mode) } else { model.localSettingsChanged() }
     }
 }
 
-// MARK: - 05 网络存储（可跳过）
 
 private struct NetworkStep: View {
     @ObservedObject var model: AppModel
     let satisfied: Bool
 
     private var added: [NASSourceConfig] { model.nasSources.filter { !$0.hostName.isEmpty } }
-    /// 加过地址、但还没选搜索位置的那些——它们在结果里不会出现，要说出来。
     private var incomplete: [NASSourceConfig] { added.filter { $0.scopes.isEmpty } }
 
     var body: some View {
@@ -437,7 +409,6 @@ private struct NetworkStep: View {
     }
 }
 
-// MARK: - 06 完成
 
 private struct FinishStep: View {
     let lines: [OnboardingSummaryLine]

@@ -1,90 +1,88 @@
 import Foundation
 
-/// 收集单来源事件；用锁保证终态与超时只有一个结果生效。
-final class SourceCollector: @unchecked Sendable {
+final class SourceCollector: Sendable {
 
     struct Snapshot: Sendable {
         let rows: [SearchResult]
         let state: ProviderSearchState
         let resultsIncomplete: Bool
-        /// 预算到期，provider 还没给终态。
         let timedOut: Bool
     }
 
-    private let lock = NSLock()
-    private var rows: [SearchResult] = []
-    private var resultsIncomplete = false
-    private var outcome: Snapshot?
-    private var waiter: CheckedContinuation<Snapshot, Never>?
-    private var timer: Task<Void, Never>?
-
-    /// 收到一条事件。终态第一条生效，之后的全部忽略（provider 违约多发也不会双计）。
-    func record(_ event: ProviderEvent) {
-        var resume: CheckedContinuation<Snapshot, Never>?
-        var finished: Snapshot?
-        lock.lock()
-        if outcome == nil {
-            rows.append(contentsOf: event.results)
-            resultsIncomplete = resultsIncomplete || event.resultsIncomplete
-            if event.isTerminal {
-                let snapshot = Snapshot(rows: rows,
-                                        state: event.state,
-                                        resultsIncomplete: resultsIncomplete,
-                                        timedOut: false)
-                outcome = snapshot
-                finished = snapshot
-                resume = waiter
-                waiter = nil
-                timer?.cancel()
-                timer = nil
-            }
-        }
-        lock.unlock()
-
-        guard let finished else { return }
-        resume?.resume(returning: finished)
+    private struct State {
+        var rows: [SearchResult] = []
+        var resultsIncomplete = false
+        var outcome: Snapshot?
+        var waiter: CheckedContinuation<Snapshot, Never>?
+        var timer: Task<Void, Never>?
     }
 
-    /// 等到终态，或预算到期。
+    private let state = LockedBox(State())
+
+    func record(_ event: ProviderEvent) {
+        var resume: CheckedContinuation<Snapshot, Never>?
+        state.update { state in
+            guard state.outcome == nil else { return }
+            state.rows.append(contentsOf: event.results)
+            state.resultsIncomplete = state.resultsIncomplete || event.resultsIncomplete
+            guard event.isTerminal else { return }
+            let snapshot = Snapshot(rows: state.rows,
+                                    state: event.state,
+                                    resultsIncomplete: state.resultsIncomplete,
+                                    timedOut: false)
+            state.outcome = snapshot
+            resume = state.waiter
+            state.waiter = nil
+            state.timer?.cancel()
+            state.timer = nil
+        }
+        if let resume, let snapshot = state.snapshot.outcome {
+            resume.resume(returning: snapshot)
+        }
+    }
+
     func wait(budget: TimeInterval) async -> Snapshot {
         await withCheckedContinuation { continuation in
-            lock.lock()
-            if let outcome {
-                lock.unlock()
-                continuation.resume(returning: outcome)
+            var immediate: Snapshot?
+            state.update { state in
+                if let outcome = state.outcome {
+                    immediate = outcome
+                } else {
+                    state.waiter = continuation
+                }
+            }
+            if let immediate {
+                continuation.resume(returning: immediate)
                 return
             }
-            waiter = continuation
-            lock.unlock()
 
             let task = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(budget))
                 guard !Task.isCancelled else { return }
                 self?.expire()
             }
-
-            lock.lock()
-            if outcome == nil { timer = task } else { task.cancel() }
-            lock.unlock()
+            state.update { state in
+                if state.outcome == nil { state.timer = task } else { task.cancel() }
+            }
         }
     }
 
     private func expire() {
         var resume: CheckedContinuation<Snapshot, Never>?
-        var finished: Snapshot?
-        lock.lock()
-        if outcome == nil {
-            let snapshot = Snapshot(rows: rows,
+        state.update { state in
+            guard state.outcome == nil else { return }
+            let snapshot = Snapshot(rows: state.rows,
                                     state: .searching,
                                     resultsIncomplete: true,
                                     timedOut: true)
-            outcome = snapshot
-            finished = snapshot
-            resume = waiter
-            waiter = nil
+            state.outcome = snapshot
+            resume = state.waiter
+            state.waiter = nil
+            state.timer?.cancel()
+            state.timer = nil
         }
-        lock.unlock()
-        guard let finished else { return }
-        resume?.resume(returning: finished)
+        if let resume, let snapshot = state.snapshot.outcome {
+            resume.resume(returning: snapshot)
+        }
     }
 }

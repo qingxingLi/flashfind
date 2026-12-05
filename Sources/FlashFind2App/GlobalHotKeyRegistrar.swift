@@ -2,7 +2,6 @@ import AppKit
 import Carbon
 import FlashFindCore
 
-/// Registers the replacement first: a conflict never discards the working key.
 @MainActor
 final class GlobalHotKeyRegistrar {
     private var hotkey: EventHotKeyRef?
@@ -11,8 +10,16 @@ final class GlobalHotKeyRegistrar {
     private static var sequence: UInt32 = 0
     private var activeID: UInt32?
     var onPress: (() -> Void)?
+
+    var shouldSuspend: (() -> Bool)?
+
     func replace(with spec: GlobalShortcutSpec) -> String? {
         if let message = spec.validationMessage { return message }
+        if TrialHotkeyPolicy.shouldYield(trialRunning: shouldSuspend?() == true) {
+            stop()
+            current = spec
+            return nil
+        }
         if current == spec, hotkey != nil { return nil }
         if handler == nil {
             var type = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
@@ -38,6 +45,11 @@ final class GlobalHotKeyRegistrar {
         hotkey = replacement; current = spec; activeID = Self.sequence
         return nil
     }
+    func refreshSuspension() {
+        guard let current else { return }
+        _ = replace(with: current)
+    }
+
     func stop() {
         if let hotkey { UnregisterEventHotKey(hotkey) }; hotkey = nil; current = nil; activeID = nil
         if let handler { RemoveEventHandler(handler) }; handler = nil

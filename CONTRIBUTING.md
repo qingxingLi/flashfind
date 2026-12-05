@@ -108,3 +108,17 @@ python3 tools/red_proof.py        # 必须全红
   测试 fixture 一律用文档段或 `10.x` 私有示例地址。
 - 不要引入密钥链访问（见 `SECURITY.md`）。
 - 界面文案避免实现术语（mdfind / DSM / SMB / WebDAV / Adapter / API / Port）。
+
+## 结构测试（把源码当字符串 grep）的边界
+
+`AppLayerStructureTests` 是历史产物：它守的是"源码长什么样"，每一次正当重构都会先被它拦下来。
+审查报告（2026-12-02）的建议与本文一致：**不要再新增这类用例**。
+
+新增约束时按这个优先级处理：
+
+1. 能用行为用例/接口用例表达的，写在对应的 `*Tests.swift` 里，不要 grep 源码；
+2. 只能在结构层守的（例如"不许 `--deep` 签名""结果模块不许自己定圆角"），必须写明
+   对应的 bug 出处与日期，并尽量收成**否定断言**（`XCTAssertFalse(...contains(...))`）；
+3. **禁止**断言注释、文案、README 内容——那类断言一改文档就红，价值为零；
+4. 存量清单见 `docs/结构测试迁移清单.md`（由 `tools/structure_test_inventory.py` 生成），
+   迁移时逐块删，不要批量删。

@@ -1,23 +1,10 @@
 import XCTest
 @testable import FlashFindCore
 
-/// 「钉住的那一批」摆在哪、开多高。
-///
-/// ★★ 这条用例守的是 2026-11-01 的报障（用户原话）：
-///   「钉住的时候应该是搜索的数量变多了，导致钉住的内容钻到搜索框下方了」
-///   （附截图：钉住窗只剩半截，题头与类型条整块不见）。
-///
-/// 旧行为不是「没算位置」，而是**只有三条路**：下方 / 上方 / 退回下方，
-/// 一条都不是「把窗口开矮一点」。退回下方之后 App 又把窗口夹回屏幕内，
-/// 上沿正好压在搜索框上 —— 于是「条数越多越容易钻到搜索框底下」，条数一多必现。
-///
-/// 这里钉死的是：**窗口永远不与锚点搜索框重叠**，放不下就按整行收高度。
 final class PinnedWindowPlacementTests: XCTestCase {
-    /// 真机实测的那块屏幕（1.1.59 复现用，已扣掉菜单栏与程序坞）。
     private let screen = CGRect(x: 0, y: 87, width: 1470, height: 836)
     private let rowHeight: CGFloat = 56
     private let gap: CGFloat = 10
-    /// 搜索框实测高 64。
     private let fieldHeight: CGFloat = 64
 
     private func field(x: CGFloat = 395, y: CGFloat) -> CGRect {
@@ -28,18 +15,12 @@ final class PinnedWindowPlacementTests: XCTestCase {
         PinnedWindowPlacement.height(rows: rows, rowHeight: rowHeight)
     }
 
-    /// 与锚点搜索框是否有重叠（竖向 + 横向都算）。
     private func overlaps(_ plan: PinnedWindowPlacement.Plan, field: CGRect) -> Bool {
         let window = CGRect(x: field.minX, y: plan.originY, width: SearchModuleLayout.pinnedWidth, height: plan.height)
         return window.intersects(field)
     }
 
-    // MARK: - 报障本身
 
-    /// ★★ 200 条结果、搜索框在默认位置：钉住窗必须**整个**落在搜索框下面。
-    ///
-    /// 真机读数：搜索框 `y 625..689`、理想高度 588、下方只剩 516。
-    /// 旧行为把窗口顶到 `y 99..687` —— 上沿 687 越过搜索框下沿 625，盖掉 62pt。
     func testTallPinnedWindowShrinksInsteadOfSlidingUnderTheField() {
         let field = field(y: 625)
         let plan = PinnedWindowPlacement.plan(field: field,
@@ -54,14 +35,12 @@ final class PinnedWindowPlacementTests: XCTestCase {
                                  "窗口上沿要留在搜索框下沿之上（中间那 10pt 空隙不能吃掉）")
         XCTAssertGreaterThanOrEqual(plan.originY, screen.minY + PinnedWindowPlacement.margin,
                                     "下沿要留在屏幕可见区内")
-        // 516 的净空间：(516-84)/56 = 7.71 ⇒ 整行收 7 行，高度 84+392=476。
         XCTAssertEqual(plan.visibleRows, 7, "按整行收，不能留半行")
         XCTAssertEqual(plan.height, intrinsic(rows: 7), accuracy: 0.5,
                        "高度必须正好是整数行算出来的值")
         XCTAssertLessThan(plan.height, intrinsic(rows: 200), "确实比理想高度矮")
     }
 
-    /// 条数少的时候一步都不动：高度按快照行数，位置贴搜索框下沿。
     func testSmallPinnedWindowKeepsItsIntrinsicHeight() {
         let field = field(y: 625)
         let plan = PinnedWindowPlacement.plan(field: field,
@@ -77,9 +56,7 @@ final class PinnedWindowPlacementTests: XCTestCase {
         XCTAssertEqual(plan.visibleRows, 3)
     }
 
-    // MARK: - 三条退路
 
-    /// 搜索框被拖到屏幕下方：下方连一行都放不下 ⇒ 摆在**上方**，而且整批都放得下。
     func testPinnedWindowGoesAboveWhenNothingFitsBelow() {
         let field = field(y: 224)
         let plan = PinnedWindowPlacement.plan(field: field,
@@ -97,7 +74,6 @@ final class PinnedWindowPlacementTests: XCTestCase {
                                  "整块要留在可见区内")
     }
 
-    /// 搜索框贴着屏幕顶部：下方空间充足 ⇒ 照常贴在下沿，整批放得下。
     func testPinnedWindowSitsBelowAFieldNearTheTop() {
         let field = field(y: 830)
         let plan = PinnedWindowPlacement.plan(field: field,
@@ -110,9 +86,6 @@ final class PinnedWindowPlacementTests: XCTestCase {
         XCTAssertEqual(plan.originY, field.minY - gap - plan.height, accuracy: 0.5)
     }
 
-    /// 搜索框在屏幕中段：下方只够 1 行、上方能放 8 行 ⇒ 换到上方，别把 200 条塞进一条缝。
-    ///
-    /// ★ 这是「下方优先」唯一的例外，门槛是 `comfortableRows`。
     func testPinnedWindowMovesUpWhenBelowOnlyFitsASliver() {
         let field = field(y: 300)
         let plan = PinnedWindowPlacement.plan(field: field,
@@ -127,12 +100,7 @@ final class PinnedWindowPlacementTests: XCTestCase {
                                  screen.maxY - PinnedWindowPlacement.margin + 0.5)
     }
 
-    // MARK: - 错开量
 
-    /// ★ 钉第二、三块时的错开量要**算进空间里**。
-    ///
-    /// 错开量把窗口往下推，若不计入可用空间，窗口会被推出屏幕、再被夹回原位 ——
-    /// 夹回来就又一次压住搜索框（旧代码的第二层成因）。
     func testStaggerOffsetIsCountedAsSpace() {
         let field = field(y: 625)
         let far = PinnedWindowPlacement.plan(field: field,
@@ -151,11 +119,7 @@ final class PinnedWindowPlacementTests: XCTestCase {
         XCTAssertLessThan(far.originY, near.originY, "错开量确实把窗口挪下去了")
     }
 
-    // MARK: - 极小屏兜底
 
-    /// 两侧都放不下一行（屏幕极小）：只留一行，仍然**不重叠**。
-    ///
-    /// 这一步会贴着搜索框，但绝不会把题头藏到它后面 —— 宁可矮，不能藏。
     func testDegenerateScreenKeepsOneRowAndNeverOverlaps() {
         let tiny = CGRect(x: 0, y: 0, width: 800, height: 200)
         let field = CGRect(x: 60, y: 68, width: 680, height: 64)
@@ -169,9 +133,7 @@ final class PinnedWindowPlacementTests: XCTestCase {
         XCTAssertFalse(overlaps(plan, field: field), "退到只剩一行也不许压住搜索框")
     }
 
-    // MARK: - 公式只有一个出处
 
-    /// `PinnedResults.windowHeight` 与摆位用**同一个**高度式子，否则「算 7 行、画 6 行半」。
     func testHeightFormulaHasASingleSource() {
         let rows = (0..<40).map {
             SearchResult(id: "f\($0)", name: "f\($0).pdf", relativePath: "/Book/f\($0).pdf",
@@ -186,5 +148,45 @@ final class PinnedWindowPlacementTests: XCTestCase {
         XCTAssertEqual(PinnedWindowPlacement.height(rows: 40, rowHeight: rowHeight),
                        PinnedWindowPlacement.height(rows: SearchModuleLayout.pinnedMaximumRows, rowHeight: rowHeight),
                        "超过上限就按上限算，别再长高")
+    }
+
+
+    func testFinalFrameComesFromPlanNotFromResultsWindow() {
+        let field = field(y: 625)
+        for rows in [3, 8, 9] {
+            let plan = PinnedWindowPlacement.plan(field: field,
+                                                  intrinsicHeight: intrinsic(rows: rows),
+                                                  rowHeight: rowHeight,
+                                                  offset: 0,
+                                                  screen: screen)
+            let frame = PinnedWindowPlacement.frame(field: field, plan: plan,
+                                                    width: SearchModuleLayout.pinnedWidth,
+                                                    offset: 0)
+            XCTAssertEqual(frame.maxY, field.minY - gap, accuracy: 0.5,
+                           "\(rows) 条：顶边必须接搜索框下沿")
+            XCTAssertEqual(frame.height, plan.height, accuracy: 0.5)
+            XCTAssertEqual(frame.minX, field.minX)
+            XCTAssertFalse(frame.intersects(field), "\(rows) 条：不许压住搜索框")
+        }
+    }
+
+    func testFinalFrameHonoursAboveAndStaggerOffset() {
+        let field = field(y: 224)
+        let offset: CGFloat = 26
+        let plan = PinnedWindowPlacement.plan(field: field,
+                                              intrinsicHeight: intrinsic(rows: 200),
+                                              rowHeight: rowHeight,
+                                              offset: offset,
+                                              screen: screen)
+        XCTAssertTrue(plan.above)
+
+        let frame = PinnedWindowPlacement.frame(field: field, plan: plan,
+                                                width: SearchModuleLayout.pinnedWidth,
+                                                offset: offset)
+        XCTAssertEqual(frame.minY, plan.originY, accuracy: 0.5)
+        XCTAssertEqual(frame.minX, field.minX + offset, accuracy: 0.5,
+                       "第二块以后的错开量不能被重新摆位抹掉")
+        XCTAssertGreaterThanOrEqual(frame.minY, field.maxY + gap,
+                                    "摆到上方时同样不许压住搜索框")
     }
 }

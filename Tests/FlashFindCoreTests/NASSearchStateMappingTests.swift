@@ -1,27 +1,11 @@
 import XCTest
 @testable import FlashFindCore
 
-/// 钉死「核心 resultState → 界面状态 → 用户看到的提示」这条链路。
-///
-/// 背景：用户搜「报告」时两台 NAS 都提示 `failed`，
-/// 但核心能返回的状态里，`truncated`（结果超上限）、`needsAuth`（会话过期）、
-/// `limitedTraversal`（降级遍历）在 `ProviderSearchState` 里**都不存在**，
-/// 于是 `rawValue` 构造返回 nil、统一退化成 `failed`。
-/// 结果是「结果太多」和「登录过期」在界面上一模一样，用户无法判断该做什么，
-/// 排查的人也拿不到任何线索。
-///
-/// 这组测试锁三件事：
-///   1. 每个核心状态都有对应的界面状态，不再被吞掉；
-///   2. 失败提示必须带中文说明 + 核心 kind + 设备错误码；
-///   3. 「结果截断 / 降级遍历」不计入失败，不会把来源打成「暂时不可用」。
 @MainActor
 final class NASSearchStateMappingTests: XCTestCase {
 
-    // MARK: - 1. 状态映射（纯逻辑）
 
     func testEveryCoreStateMapsToItsOwnValue() {
-        // 核心 `SearchOutcome.toJson()` 的 state 取值全集，见
-        // MyNASCore/lib/core.dart 的 `_search` 里那个 switch。
         let table: [(String, ProviderSearchState)] = [
             ("searching", .searching),
             ("completed", .completed),
@@ -39,7 +23,6 @@ final class NASSearchStateMappingTests: XCTestCase {
         }
     }
 
-    /// 回归：这三个取值曾经全部落到 `failed`。
     func testStatesThatUsedToCollapseIntoFailedAreDistinct() {
         for raw in ["truncated", "needsAuth", "limitedTraversal", "deviceBusy"] {
             XCTAssertNotEqual(ProviderSearchState.fromCore(raw), .failed,
@@ -54,7 +37,6 @@ final class NASSearchStateMappingTests: XCTestCase {
         XCTAssertFalse(ProviderSearchState.isKnownCoreState("somethingNewFromAServer"))
     }
 
-    // MARK: - 2. 失败提示文案
 
     func testFailureTextNamesTheCauseAndKeepsTheDeviceErrorCode() {
         let text = NASSearchFailureText.describe(kind: "SessionExpired", apiCode: 119)
@@ -64,7 +46,6 @@ final class NASSearchStateMappingTests: XCTestCase {
     }
 
     func testFailureTextCoversTheKindsTheCoreActuallyEmits() {
-        // 这些 kind 来自 MyNASCore/lib/protocol.dart 的 apiError + core.dart 直接抛出的种类。
         let kinds = ["AuthenticationFailed", "AccountDisabled", "NeedsOTP", "IPBlocked",
                      "PermissionDenied", "SessionExpired", "NeedsAuth", "NetworkFailure",
                      "TimedOut", "ProtocolViolation", "DirectoryUnstable", "UnknownSubmission",
@@ -89,7 +70,6 @@ final class NASSearchStateMappingTests: XCTestCase {
         XCTAssertTrue(text.contains("BrandNewFailureKind"), "未识别的 kind 要原样带出来，否则下次故障又成谜：\(text)")
     }
 
-    // MARK: - 3. 端到端：核心状态 → ProviderEvent
 
     func testProviderEmitsTheRealStateAndAnActionableMessage() async throws {
         let cases: [(String, String?, ProviderSearchState, String)] = [
@@ -124,8 +104,6 @@ final class NASSearchStateMappingTests: XCTestCase {
         try await provider.discover()
         try await provider.login(account: "u", password: "p")
 
-        // 连续三次截断。若被当成失败计数，第三次就会被 degradedUntil 拦成
-        // 「暂时不可用」，根本不会再走到桥接层。
         for _ in 0..<3 {
             let events = await runSearch(provider, "报告")
             XCTAssertEqual(events.last?.state, .truncated,
@@ -147,19 +125,13 @@ final class NASSearchStateMappingTests: XCTestCase {
         _ = await runSearch(provider, "报告")
         XCTAssertFalse(provider.ready, "会话已失效就必须退出就绪态，不能拿着死会话再撞一次")
 
-        // 第二次搜索应当直接被「尚未连接」挡住，而不是再报一个含糊的 failed。
         let second = await runSearch(provider, "报告")
         XCTAssertEqual(second.last?.state, .failed)
         XCTAssertTrue((second.last?.message ?? "").contains("尚未连接"),
                       "要明说需要重新连接，实际：\(second.last?.message ?? "")")
     }
 
-    // MARK: - 4. 设备未就绪（deviceBusy）：不许说成失败，也不许往退化窗口里丢任务
 
-    /// 真机上出现过的形态之一：设备 `finished=true` 却没有 `total`。
-    ///
-    /// 旧核心把它当成协议违规 → 界面显示「搜索失败」。
-    /// 事实是设备**还没把结果算出来**，既不是失败，更不是「没有找到文件」。
     func testDeviceBusyIsNotReportedAsFailureOrAsZeroResults() async throws {
         let bridge = StateFixtureBridge()
         bridge.resultState = "deviceBusy"
@@ -177,11 +149,6 @@ final class NASSearchStateMappingTests: XCTestCase {
         XCTAssertFalse(message.contains("没有找到"), "更不能说成 0 条结果：\(message)")
     }
 
-    /// 连续两次「设备未就绪」之后必须刹车。
-    ///
-    /// 理由不是「惩罚设备」：连续搜索会触发设备侧
-    /// 数分钟的退化窗口，而快速重试只会继续往这个窗口里丢新任务。
-    /// 所以这里断言**第三次查询根本不发到设备**。
     func testRepeatedDeviceBusyThrottlesInsteadOfPilingOnNewTasks() async throws {
         let bridge = StateFixtureBridge()
         bridge.resultState = "deviceBusy"
@@ -199,9 +166,6 @@ final class NASSearchStateMappingTests: XCTestCase {
         XCTAssertEqual(bridge.searchCount, 2, "第三次查询不该发到设备上")
     }
 
-    /// 有行无法解析时必须如实告知，不能静默丢行。
-    ///
-    /// 静默丢行会让用户以为「设备上就是没有这些文件」。
     func testUnparsedRowsAreReportedInsteadOfSilentlyDropped() async throws {
         let bridge = StateFixtureBridge()
         bridge.resultState = "completed"
@@ -215,12 +179,6 @@ final class NASSearchStateMappingTests: XCTestCase {
                       "跳过的行数要如实告诉用户：\(events.last?.message ?? "")")
     }
 
-    /// 被合并掉的重复结果也要如实告知。
-    ///
-    /// 与「无法解析」分开说：一个是设备给了行、我们看不懂；另一个是设备把
-    /// 同一条结果给重了（DSM 的 `Search.list` 不保证返回集合严格唯一，
-    /// 实测第一页内部就会出现重复 path，界面上的重复结果正是这么来的）。
-    /// 混成一句话，下一次排查就没有线索了。
     func testMergedDuplicatesAreReportedAndNotCountedAsUnparsed() async throws {
         let bridge = StateFixtureBridge()
         bridge.resultState = "completed"
@@ -236,7 +194,6 @@ final class NASSearchStateMappingTests: XCTestCase {
         XCTAssertFalse(message.contains("格式异常"), "重复不是解析失败，不能混为一谈：\(message)")
     }
 
-    /// 两类都要如实上报时，一句话里分得清。
     func testUnparsedAndDuplicatesAreReportedSeparately() async throws {
         let bridge = StateFixtureBridge()
         bridge.resultState = "completed"
@@ -251,7 +208,6 @@ final class NASSearchStateMappingTests: XCTestCase {
         XCTAssertTrue(message.contains("4 条重复的结果已合并"), message)
     }
 
-    // MARK: - 桩
 
     private func makeProvider(_ bridge: StateFixtureBridge) -> NASSearchProvider {
         let config = NASSourceConfig(id: "statefixture", name: "测试 NAS", vendor: .synology,
@@ -295,12 +251,7 @@ final class NASSearchStateMappingTests: XCTestCase {
     }
 }
 
-// MARK: - 有核心给的原因时，优先用它
 
-/// 同一个 `AuthenticationFailed` 底下可能是「密码错」，也可能是
-/// 「端口只讲明文 HTTP，TLS 握手失败」。按 kind 猜只能猜中前者，
-/// 所以核心一旦给了 `reason`，界面就必须用它 ——
-/// 否则用户会跑去反复重输密码，而真因在别处。
 final class NASFailureTextReasonTests: XCTestCase {
     func testCoreReasonWinsOverTheKindMapping() {
         let text = NASSearchFailureText.describe(kind: "AuthenticationFailed", apiCode: nil,
@@ -324,9 +275,6 @@ final class NASFailureTextReasonTests: XCTestCase {
     }
 
     func testRateLimitedSaysItIsNotThePassword() {
-        // 真机实测：openlist 的 nginx 对 PROPFIND 全体回 429，
-        // 与凭据对错无关。这条 kind 若没有专属文案，会被兜成「设备返回的内容
-        // 不符合预期」，用户就会去反复重输密码。
         let text = NASSearchFailureText.describe(kind: "RateLimited", apiCode: 429)
         XCTAssertTrue(text.contains("限流"), "\(text)")
         XCTAssertTrue(text.contains("等几分钟"), "要给出可操作的下一步：\(text)")

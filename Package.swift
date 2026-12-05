@@ -24,7 +24,13 @@ let packagingDirectory = URL(fileURLWithPath: #filePath)
     .appendingPathComponent("Resources/Packaging")
 // 链接器不接受相对路径（工作目录是 .build 里的某处），而写死绝对路径会让
 // 公开仓克隆到别人机器上直接链接失败——所以用 `#filePath` 推。
-let helperInfoPlist = packagingDirectory.appendingPathComponent("HelperInfo.plist").path
+//
+// ★ 试用包（2026-12-03）由打包脚本传 `FF_HELPER_INFO_PLIST` 指到一份改过
+//   CFBundleIdentifier 的临时副本（com.flashfind.v2.trial.mcp）。Helper 用它
+//   派生 MCP socket 路径；不换这份，试用包会去连正式版的 socket。
+//   不设这个变量时逐字走原来的路径，日常 `swift build/test` 与正式版出包不受影响。
+let helperInfoPlist = ProcessInfo.processInfo.environment["FF_HELPER_INFO_PLIST"]
+    ?? packagingDirectory.appendingPathComponent("HelperInfo.plist").path
 
 // MyNAS 搜索核心（Dart AOT 可执行 + 原生 HTTPS 助手）随 App 一起分发。
 // AppModel 通过 Bundle.main.resourceURL/…/MyNAS/bin/mynas-core 定位它，

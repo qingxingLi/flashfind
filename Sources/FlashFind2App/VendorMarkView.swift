@@ -1,26 +1,11 @@
 import SwiftUI
 import FlashFindCore
 
-/// 品牌标记的绘制。
-///
-/// ★ 形态取自三家**自己的**标志（2026-10-29 用户提供截图指定）：
-///   · 群晖 = DSM 的圆角方块 + 「DSM」三个字母（字母是**镂空**的）
-///   · 飞牛 = 牛头：F 形主体 + 左右两只分离的角
-///   · OpenList = 按参考图原轮廓描摹的双笔旋涡标记
-///
-/// 统一成**单色剪影**（fill）：浅色模式黑图形、深色模式白图形，**不铺底色** ——
-/// 白底贴片在深色界面上像一张贴纸，而切到白图形就跟其他 SF Symbol 一个观感。
-/// 字母、环内空白等「负形」继续用 even-odd 挖空，透出的是窗口背景而不是一块白。
-///
-/// 坐标写在 24×24 网格（`VendorMark.designSize`），按目标边长等比缩放。
-/// 三个标记均由用户提供原图直接提取轮廓后归一化，仅改成单色，不重新设计形状。
 struct VendorMarkView: View {
     let mark: VendorMark
 
     @Environment(\.colorScheme) private var colorScheme
 
-    /// 深色界面画白、浅色界面画黑。只这两个值，不参与 `foregroundStyle`，
-    /// 否则被外层染成强调色时三家又变回同一套图标。
     private var ink: Color { colorScheme == .dark ? .white : .black }
 
     var body: some View {
@@ -45,7 +30,6 @@ struct VendorMarkView: View {
     }
 }
 
-/// 三家标记的几何（24×24 网格）。
 enum VendorMarkShapes {
     struct Geometry {
         let filled: Path
@@ -60,8 +44,6 @@ enum VendorMarkShapes {
         }
     }
 
-    /// 轮廓来自用户提供的原始图标截图：先提取原标记，再做亚像素平滑描摹，
-    /// 最后按比例归一化到 24×24。这里只改变颜色，不重新设计形状。
     private static func tracedPath(_ contours: [[CGPoint]]) -> Path {
         var path = Path()
         for contour in contours {
@@ -75,7 +57,6 @@ enum VendorMarkShapes {
         return path
     }
 
-    /// 群晖 DSM：保留参考图圆角方块及 DSM 原字形比例，仅改为单色。
     private static var synology: Geometry {
         let outer = tracedPath(
 [
@@ -241,7 +222,6 @@ enum VendorMarkShapes {
         return Geometry(filled: outer, knockedOut: letters)
     }
 
-    /// 飞牛 fnOS：保留参考图两只牛角、顶部弧线和 F 主体的原始轮廓关系。
     private static var fnos: Geometry {
         let mark = tracedPath(
 [
@@ -409,8 +389,6 @@ enum VendorMarkShapes {
         return Geometry(filled: mark, knockedOut: Path())
     }
 
-    /// OpenList：保留参考图外弧、内斜笔、缺口及末端圆弧的原始轮廓。
-    /// 原图的青/蓝双色统一为同一前景色。
     private static var openlist: Geometry {
         let mark = tracedPath(
 [
@@ -564,10 +542,6 @@ enum VendorMarkShapes {
     }
 }
 
-/// 来源图标：有品牌标记就画标记，没有就退回 SF Symbol。
-///
-/// 调用点只认这一个入口 —— 谁都不该再自己写 `Image(systemName: vendor.symbol)`，
-/// 否则新加的标记在某处界面漏掉，那处就继续显示通用硬盘图标。
 struct VendorIcon: View {
     let vendor: NASSourceConfig.Vendor
     var size: CGFloat = 22
@@ -578,7 +552,6 @@ struct VendorIcon: View {
                 VendorMarkView(mark: mark)
                     .frame(width: size, height: size)
             } else {
-                // 回落符号跟随 `.primary`（浅色近黑、深色近白），与标记同一套明暗。
                 Image(systemName: vendor.symbol)
                     .font(.system(size: size * 0.92))
                     .foregroundStyle(.primary)

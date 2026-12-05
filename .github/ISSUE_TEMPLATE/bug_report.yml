@@ -1,0 +1,38 @@
+name: Bug 报告
+description: 搜索、打开、连接或界面上出现的错误行为
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请先确认 `/Applications/闪寻.app` 已获「完全磁盘访问权限」，并贴出设置页「关于」里的版本号。
+  - type: input
+    id: version
+    attributes:
+      label: 版本号
+      description: 设置 ▸ 关于 ▸ 版本（例如 1.1.74 (124)）
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS 版本与芯片
+      description: 例如 macOS 26.2 / Apple M3
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 按热键呼出搜索框
+        2. 输入 …
+        3. 按回车
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望行为 / 实际行为
+    validations:
+      required: true

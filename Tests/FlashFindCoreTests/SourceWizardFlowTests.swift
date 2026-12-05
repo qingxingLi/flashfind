@@ -1,11 +1,6 @@
 import XCTest
 @testable import FlashFindCore
 
-/// 添加搜索来源向导的分页判定。
-///
-/// ★ 这一组守的是 2026-10-28 用户报的那条：界面标题写着「共 4 步」，
-/// 而用户数出来只有三步 —— 选来源 → 点连接 → 选位置。
-/// 步数与页码文案从此只在 Core 出，视图里再写死一遍就会被这里和结构断言抓到。
 final class SourceWizardFlowTests: XCTestCase {
 
     func testTheWizardHasExactlyThreeSteps() {
@@ -19,7 +14,6 @@ final class SourceWizardFlowTests: XCTestCase {
         XCTAssertEqual(SourceWizardFlow.subtitle(for: .source), "第 1 步，共 3 步")
         XCTAssertEqual(SourceWizardFlow.subtitle(for: .connection), "第 2 步，共 3 步")
         XCTAssertEqual(SourceWizardFlow.subtitle(for: .scope), "第 3 步，共 3 步")
-        // 步数只有一个来源：改 `stepCount` 时文案必须跟着变，不许各写各的。
         for page in SourceWizardPage.allCases {
             XCTAssertTrue(SourceWizardFlow.subtitle(for: page)
                 .hasSuffix("共 \(SourceWizardFlow.stepCount) 步"))
@@ -66,8 +60,6 @@ final class SourceWizardFlowTests: XCTestCase {
         XCTAssertEqual(SourceWizardFlow.page(afterDisconnectingFrom: .source), .source)
     }
 
-    // MARK: 连接信息页的字段文案
-
     func testConnectionLabelsFollowTheVendor() {
         let synology = SourceConnectionLabels.forVendor(.synology)
         let openlist = SourceConnectionLabels.forVendor(.openlist)
@@ -94,9 +86,6 @@ final class SourceWizardFlowTests: XCTestCase {
         }
     }
 
-    /// 没把握默认端口的品牌**不许编一个数字**。
-    ///
-    /// 占位符里的数字会被用户当成默认值照抄；猜错就是一个必然失败的连接。
     func testNoInventedPortWhereThereIsNoKnownDefault() {
         XCTAssertEqual(SourceConnectionLabels.forVendor(.generic).portPlaceholder, "")
         XCTAssertEqual(SourceConnectionLabels.forVendor(.ugreen).portPlaceholder, "")

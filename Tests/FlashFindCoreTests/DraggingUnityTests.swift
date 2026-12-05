@@ -2,21 +2,6 @@ import XCTest
 import Foundation
 @testable import FlashFindCore
 
-/// ★★ 1.1.68：两窗同步从「didMove 追赶」改成「AppKit 父子窗口组」。
-/// ★★ 1.1.69：用户第三次真机反馈把契约说死 —— **只有固定以后才能拖动**。
-///
-/// ## 这些守卫能证什么、不能证什么（2026-11-08 复盘）
-/// 1.1.67 那 6 条守卫只查源码里有没有某个调用，在「拖起来还是一卡一卡」
-/// 这个 bug 存在时照样全绿 —— 结构守卫**只能防回退，不能当验收**。
-/// 1.1.68 的帧日志才是硬证据：`ATTACH ok=true`、`FORWARD_END` 存在（拖搜索框
-/// 整体移动成立），但出现两段 `FIELD_DID_MOVE=0 / RESULTS_DID_MOVE=27、26`，
-/// 即结果窗被单独拖走、父窗一帧没动。用户原话：「没改好，单独拖动搜索结果
-/// 还是可以的，我要求的是只有固定以后才能拖动，否则就是整体移动」。
-///
-/// 本次唯一验收判据仍是真机帧日志：拖结果窗时有 `RESULTS_MOUSE_DOWN`、
-/// **没有** `RESULTS_DID_MOVE`；拖搜索框时两类 `DID_MOVE` 成对、`D` 恒定。
-/// 下面每条断言只扫源码文本、不引用新 API，因此能在**未改 App 源码**时
-/// 编译通过并集体跑红 —— 红证不靠编译失败冒充。
 final class DraggingUnityTests: XCTestCase {
 
     private func appSource(_ name: String) throws -> String {
@@ -39,7 +24,6 @@ final class DraggingUnityTests: XCTestCase {
             .joined(separator: "\n")
     }
 
-    /// 从 marker 之后取第一个配平的 `{…}` 块。
     private func braceBlock(after marker: String, in text: String) -> String? {
         guard let markerRange = text.range(of: marker),
               let open = text.range(of: "{", range: markerRange.upperBound..<text.endIndex) else { return nil }
@@ -58,7 +42,6 @@ final class DraggingUnityTests: XCTestCase {
         return nil
     }
 
-    /// ★ 联动必须交给 WindowServer：结果窗挂成搜索框的 child window。
     func testWindowGroupIsEstablishedByAppKit() throws {
         let c = codeOnly(try appSource("SearchPanelController.swift"))
         XCTAssertTrue(c.contains("addChildWindow("),
@@ -72,8 +55,6 @@ final class DraggingUnityTests: XCTestCase {
                       "★ Core 要有「何时挂」的判据")
     }
 
-    /// ★ 父子组生效后，`didMove` 追赶链必须**整条删掉**。
-    /// 留着它就会二次提交位置，把系统刚做好的同帧又拆成两帧。
     func testDidMoveChasingIsRemoved() throws {
         let c = codeOnly(try appSource("SearchPanelController.swift"))
         XCTAssertFalse(c.contains("syncResults("),
@@ -86,9 +67,6 @@ final class DraggingUnityTests: XCTestCase {
                        "★ 反馈循环标志属于追赶实现；1.1.67 里它跨帧吞掉 didMove，正是「一卡一卡」")
     }
 
-    /// ★★ 用户 2026-11-08 22:19：「我要求的是只有固定以后才能拖动，否则就是整体移动」。
-    /// 1.1.68 的 `performDrag(with:)` 转发**整条删掉**：它只在背景 `hitTest == nil` 时
-    /// 生效，点到结果行/筛选条就由 AppKit 把结果窗自己拖走（帧日志两段 27/26 帧单拖）。
     func testUnpinnedResultsWindowIsNotADragHandle() throws {
         let r = codeOnly(try appSource("SearchResultsPanel.swift"))
         XCTAssertFalse(r.contains("performDrag(with:"),
@@ -109,7 +87,6 @@ final class DraggingUnityTests: XCTestCase {
                       "★ 事件必须原样交回 AppKit，不许吞掉点击")
     }
 
-    /// ★ 唯一剩下的两个把手：搜索框（带整个父子组走）与钉住后的快照窗。
     func testOnlyPinnedSnapshotAndSearchFieldRemainDragHandles() throws {
         let pinned = codeOnly(try appSource("PinnedResultsWindow.swift"))
         XCTAssertTrue(pinned.contains("WindowGroupPolicy.mayDragResultsWindowIndependently"),
@@ -123,8 +100,6 @@ final class DraggingUnityTests: XCTestCase {
                       "★ 搜索框仍然是唯一能带动整体移动的把手")
     }
 
-    /// ★ 帧日志必须是 release 构建里真实存在的代码，不能用 `#if DEBUG` 包起来
-    /// （本地试用包走 `--release`，DEBUG 段会被整段编译掉）。
     func testFrameTraceIsCompiledIntoReleaseBuild() throws {
         let trace = codeOnly(try appSource("DragFrameTrace.swift"))
         XCTAssertFalse(trace.contains("#if DEBUG"),
@@ -136,10 +111,8 @@ final class DraggingUnityTests: XCTestCase {
                       "★ didMove 与挂/解绑都要真的记进帧日志")
     }
 
-    /// ★ 拖动期间仍禁止自动重排：两段 0.18s 动画会打断系统拖动。
     func testAutoLayoutDefersToWindowGroupPolicy() throws {
         let c = codeOnly(try appSource("SearchPanelController.swift"))
-        // ★ 锚点只钉函数名，不钉参数列表。
         let layout = try XCTUnwrap(braceBlock(after: "private func layoutForResults(", in: c),
                                    "取不到 layoutForResults 函数体")
         XCTAssertTrue(layout.contains("WindowGroupPolicy.shouldDeferAutoLayout"),
@@ -152,7 +125,6 @@ final class DraggingUnityTests: XCTestCase {
                           "★ 判据必须在动画之前")
     }
 
-    /// ★ 可见性真变时要通知协调者同步父子关系，且仍不许每帧通知重排。
     func testVisibilityChangeUpdatesTheWindowGroup() throws {
         let r = codeOnly(try appSource("SearchResultsPanel.swift"))
         let visibility = try XCTUnwrap(

@@ -1,18 +1,11 @@
 import Foundation
 
-/// 上手导览用的**演示数据**：全部是"大路货"，与用户自己的文件无关。
-///
-/// 用户 2026-11-29 的要求原话：「演示的时候所有数据换成通用的内容，
-/// 而不是涉及我电脑资料的内容，如搜索音乐等大路边的一些东西」。
-///
-/// 所以这里是一组音乐/视频/图片，文件名里带「音乐」，搜「音乐」就能命中；
-/// 类型覆盖音频、视频、图片，正好演示「只看某一种文件」。
 public enum TourDemo {
 
     public struct Item: Sendable {
         public let name: String
         public let bytes: Int64
-        /// 距今天数：让排序里「最近改过的在前」也看得出来。
+
         public let daysAgo: Int
         public init(name: String, bytes: Int64, daysAgo: Int) {
             self.name = name; self.bytes = bytes; self.daysAgo = daysAgo
@@ -30,7 +23,6 @@ public enum TourDemo {
         Item(name: "音乐播放列表备份.json", bytes: 24_576, daysAgo: 31),
     ]
 
-    /// 演示里「搜索位置」用的假来源（不碰用户真实 NAS/共享）。
     public static let locations: [SearchSidebar.Entry] = [
         SearchSidebar.Entry(id: "demo:all", title: "全部位置", subtitle: nil, target: .unrestricted),
         SearchSidebar.Entry(id: "demo:music", title: "音乐库", subtitle: "演示 · NAS", target: .unrestricted),
@@ -38,8 +30,6 @@ public enum TourDemo {
         SearchSidebar.Entry(id: "demo:mac", title: "此 Mac", subtitle: nil, target: .unrestricted),
     ]
 
-    /// 演示结果行。关键词不参与过滤（输入什么都有东西可点），类型过滤参与
-    /// （那正是「只看某一种文件」要展示的效果）。
     public static func results(matching query: String, fileType: TourDemoFileType?, now: Date = Date()) -> [SearchResult] {
         items.enumerated().compactMap { index, item in
             let ext = ParsedSearchQuery.extensionOf(item.name)
@@ -61,19 +51,11 @@ public enum TourDemo {
     }
 }
 
-/// 演示里「类型限定」的最小表达：一组扩展名。
-///
-/// 不复用 `SearchFileTypeCatalog.FileType`（那带着 UI 文案），
-/// App 层把选中的类型换成一串扩展名传进来即可。
 public struct TourDemoFileType: Sendable, Equatable {
     public let extensions: [String]
     public init(extensions: [String]) { self.extensions = extensions }
 }
 
-/// 导览剧本：每一步「演什么、指着哪里、说什么」。
-///
-/// 判定与文案住 Core（可测），真正的动作由 App 层执行——这样「剧本顺序」
-/// 和「动作实现」不会各改一份。
 public enum TourScript {
     public enum Step: Int, CaseIterable, Sendable, Identifiable {
         case search = 0
@@ -85,11 +67,6 @@ public enum TourScript {
 
         public var id: Int { rawValue }
 
-        /// 这一步在演示什么。动作由程序演（假鼠标点过去），用户只看 + 点「下一步」。
-        ///
-        /// ★ 2026-11-29 最终口径（用户原话）：「可以出现一个鼠标自己输入音乐，用户只需要
-        ///   点击旁边显示的下一步……用户只需要看真机动画演示，手动点击下一步就可以了」。
-        ///   所以文案是**旁白**（这一步在发生什么），不是"请你做"。
         public var caption: String {
             switch self {
             case .search: return "输入即搜：本机与 NAS 同时查，按相关度与修改时间排序。"
@@ -101,7 +78,6 @@ public enum TourScript {
             }
         }
 
-        /// 这一步高亮/箭头指向哪块界面。`nil` = 还没有面板（第一步之前）。
         public var target: TourTarget? {
             switch self {
             case .search: return .searchField
@@ -118,7 +94,6 @@ public enum TourScript {
     public static var stepCount: Int { Step.allCases.count }
 }
 
-/// 界面里要被"聚光灯"照亮的那一块。
 public enum TourTarget: String, Sendable {
     case searchField
     case typeBar
@@ -128,41 +103,39 @@ public enum TourTarget: String, Sendable {
     case pinnedWindow
 }
 
-/// 把「窗口 frame + 布局常量」换算成屏幕坐标系里的高亮矩形。
-///
-/// 为什么放 Core：这是**纯几何**，可以被断言（类型栏必须落在结果窗顶部一条带子里，
-/// 而不是整个结果窗）。放在 App 层就没人测得了。
 public enum TourTargetRect {
     public static func highlight(for target: TourTarget,
                                  field: CGRect?, results: CGRect?, pinned: CGRect?,
-                                 padding: CGFloat = TourLayout.highlightPadding) -> CGRect? {
-        guard let rect = rect(for: target, field: field, results: results, pinned: pinned) else { return nil }
-        return rect.insetBy(dx: -padding, dy: -padding)
+                                 layout: TourLayout) -> CGRect? {
+        guard let rect = rect(for: target, field: field, results: results, pinned: pinned,
+                              layout: layout) else { return nil }
+        return rect.insetBy(dx: -layout.highlightPadding, dy: -layout.highlightPadding)
     }
 
     public static func rect(for target: TourTarget,
-                            field: CGRect?, results: CGRect?, pinned: CGRect?) -> CGRect? {
+                            field: CGRect?, results: CGRect?, pinned: CGRect?,
+                            layout: TourLayout) -> CGRect? {
         switch target {
         case .searchField:
             return field
         case .typeBar:
             guard let results else { return nil }
-            return CGRect(x: results.minX, y: results.maxY - TourLayout.typeBarHeight,
-                          width: results.width, height: TourLayout.typeBarHeight)
+            return CGRect(x: results.minX, y: results.maxY - layout.typeBarHeight,
+                          width: results.width, height: layout.typeBarHeight)
         case .sidebar:
             guard let results else { return nil }
             return CGRect(x: results.minX, y: results.minY,
-                          width: TourLayout.sidebarWidth, height: results.height - TourLayout.typeBarHeight)
+                          width: layout.sidebarWidth, height: results.height - layout.typeBarHeight)
         case .firstRow:
             guard let results else { return nil }
-            let top = results.maxY - TourLayout.typeBarHeight - TourLayout.listPadding
-            return CGRect(x: results.minX + TourLayout.sidebarWidth, y: top - TourLayout.rowHeight,
-                          width: results.width - TourLayout.sidebarWidth, height: TourLayout.rowHeight)
+            let top = results.maxY - layout.typeBarHeight - layout.listPadding
+            return CGRect(x: results.minX + layout.sidebarWidth, y: top - layout.rowHeight,
+                          width: results.width - layout.sidebarWidth, height: layout.rowHeight)
         case .pinButton:
             guard let results else { return nil }
-            return CGRect(x: results.maxX - TourLayout.pinInset - TourLayout.pinSize,
-                          y: results.maxY - TourLayout.typeBarHeight + (TourLayout.typeBarHeight - TourLayout.pinSize) / 2,
-                          width: TourLayout.pinSize, height: TourLayout.pinSize)
+            return CGRect(x: results.maxX - layout.pinInset - layout.pinSize,
+                          y: results.maxY - layout.typeBarHeight + (layout.typeBarHeight - layout.pinSize) / 2,
+                          width: layout.pinSize, height: layout.pinSize)
         case .pinnedWindow:
             return pinned
         }
@@ -170,33 +143,31 @@ public enum TourTargetRect {
 }
 
 extension TourTargetRect {
-    /// 假鼠标该落下的**具体位置**（不是高亮块的几何中心）。
-    ///
-    /// 为什么不能直接用中心：侧栏的高亮块是**整列**、类型条是**整条**——
-    /// 中心点会落在「影视库」和「照片」上，而这一步要演示的是「音乐库」和「音乐」。
-    /// 用户看到的就是「鼠标点错位置、结果却变了」（2026-11-30 报障）。
+
     public static func point(for target: TourTarget,
-                             field: CGRect?, results: CGRect?, pinned: CGRect?) -> CGPoint? {
-        guard let rect = rect(for: target, field: field, results: results, pinned: pinned) else { return nil }
+                             field: CGRect?, results: CGRect?, pinned: CGRect?,
+                             layout: TourLayout) -> CGPoint? {
+        guard let rect = rect(for: target, field: field, results: results, pinned: pinned,
+                              layout: layout) else { return nil }
         switch target {
         case .sidebar:
-            let top = rect.maxY - TourLayout.sidebarPadding
-            let centerY = top - (CGFloat(TourLayout.musicLocationRow) + 0.5)
-                * (TourLayout.sidebarRowHeight + TourLayout.sidebarRowSpacing)
-            return CGPoint(x: rect.minX + TourLayout.sidebarWidth / 2, y: centerY)
+            let top = rect.maxY - layout.sidebarPadding
+            let centerY = top - (CGFloat(layout.musicLocationRow) + 0.5)
+                * (layout.sidebarRowHeight + layout.sidebarRowSpacing)
+            return CGPoint(x: rect.minX + layout.sidebarWidth / 2, y: centerY)
         case .typeBar:
-            let pinBlock = TourLayout.pinSize + 0.5 + (TourLayout.fieldInsetForPinTrailing)
-            let spacing = TourLayout.typeSegmentSpacing * CGFloat(TourLayout.typeSegmentCount - 1)
-            let available = rect.width - TourLayout.typeBarInset - pinBlock - spacing
-            let segment = max(1, available / CGFloat(TourLayout.typeSegmentCount))
-            let x = rect.minX + TourLayout.typeBarInset
-                + CGFloat(TourLayout.musicSegmentIndex) * (segment + TourLayout.typeSegmentSpacing)
+            let pinBlock = layout.pinSize + 0.5 + (layout.fieldInsetForPinTrailing)
+            let spacing = layout.typeSegmentSpacing * CGFloat(layout.typeSegmentCount - 1)
+            let available = rect.width - layout.typeBarInset - pinBlock - spacing
+            let segment = max(1, available / CGFloat(layout.typeSegmentCount))
+            let x = rect.minX + layout.typeBarInset
+                + CGFloat(layout.musicSegmentIndex) * (segment + layout.typeSegmentSpacing)
                 + segment / 2
             return CGPoint(x: x, y: rect.midY)
         case .searchField:
             return CGPoint(x: rect.minX + rect.width * 0.22, y: rect.midY)
         case .pinnedWindow:
-            // 钉住窗右上角的 ×。
+
             return CGPoint(x: rect.maxX - 18, y: rect.maxY - 18)
         case .firstRow, .pinButton:
             return CGPoint(x: rect.midX, y: rect.midY)
@@ -204,33 +175,55 @@ extension TourTargetRect {
     }
 }
 
-/// 与 App 层同值的布局常量。
-///
-/// ★ 刻意复制：Core 不能依赖 executableTarget 的 `SearchModuleLayout`。
-///   这些数字变了会被 `TourTargetRectTests` 发现（测试里写死期望值），
-///   但**改一处要改两处**，这是已知代价。
-public enum TourLayout {
-    /// 与 `SearchModuleLayout.typeBarHeight` **同值**（34）。写错 2pt 就足以让
-    /// 「点类型条」那一步的假鼠标落到上一行里去。
-    public static let typeBarHeight: CGFloat = 34
-    public static let sidebarWidth: CGFloat = 132
-    public static let sidebarRowHeight: CGFloat = 32
-    public static let sidebarRowSpacing: CGFloat = 2
-    public static let sidebarPadding: CGFloat = 8
-    public static let rowHeight: CGFloat = 56
-    public static let listPadding: CGFloat = 6
-    public static let pinSize: CGFloat = 28
-    public static let pinInset: CGFloat = 10
-    public static let highlightPadding: CGFloat = 8
-    /// 类型条：段数（`SearchTypeBar.entries` 一共 10 段）与「音乐」在第几段。
-    public static let typeSegmentCount = 10
-    public static let musicSegmentIndex = 7
-    /// 类型条两端的内缩（`SearchModuleLayout.fieldInset - 8`）。
-    public static let typeBarInset: CGFloat = 14
-    /// 段与段之间的间距（`SearchResultsToolbar` 的 HStack spacing）。
-    public static let typeSegmentSpacing: CGFloat = 4
-    /// 侧栏里「音乐库」是第几行（全部位置 / 音乐库 / 影视库 / 此 Mac）。
-    public static let musicLocationRow = 1
-    /// 图钉那一侧的尾部留白（`SearchModuleLayout.fieldInset - 10`）。
-    public static let fieldInsetForPinTrailing: CGFloat = 12
+public struct TourLayout: Sendable {
+    public var typeBarHeight: CGFloat
+    public var sidebarWidth: CGFloat
+    public var sidebarRowHeight: CGFloat
+    public var sidebarRowSpacing: CGFloat
+    public var sidebarPadding: CGFloat
+    public var rowHeight: CGFloat
+    public var listPadding: CGFloat
+    public var pinSize: CGFloat
+    public var pinInset: CGFloat
+    public var highlightPadding: CGFloat
+    public var typeSegmentCount: Int
+    public var musicSegmentIndex: Int
+    public var typeBarInset: CGFloat
+    public var typeSegmentSpacing: CGFloat
+    public var musicLocationRow: Int
+    public var fieldInsetForPinTrailing: CGFloat
+
+    public init(typeBarHeight: CGFloat,
+                sidebarWidth: CGFloat,
+                sidebarRowHeight: CGFloat,
+                sidebarRowSpacing: CGFloat,
+                sidebarPadding: CGFloat,
+                rowHeight: CGFloat,
+                listPadding: CGFloat,
+                pinSize: CGFloat,
+                pinInset: CGFloat,
+                highlightPadding: CGFloat,
+                typeSegmentCount: Int,
+                musicSegmentIndex: Int,
+                typeBarInset: CGFloat,
+                typeSegmentSpacing: CGFloat,
+                musicLocationRow: Int,
+                fieldInsetForPinTrailing: CGFloat) {
+        self.typeBarHeight = typeBarHeight
+        self.sidebarWidth = sidebarWidth
+        self.sidebarRowHeight = sidebarRowHeight
+        self.sidebarRowSpacing = sidebarRowSpacing
+        self.sidebarPadding = sidebarPadding
+        self.rowHeight = rowHeight
+        self.listPadding = listPadding
+        self.pinSize = pinSize
+        self.pinInset = pinInset
+        self.highlightPadding = highlightPadding
+        self.typeSegmentCount = typeSegmentCount
+        self.musicSegmentIndex = musicSegmentIndex
+        self.typeBarInset = typeBarInset
+        self.typeSegmentSpacing = typeSegmentSpacing
+        self.musicLocationRow = musicLocationRow
+        self.fieldInsetForPinTrailing = fieldInsetForPinTrailing
+    }
 }

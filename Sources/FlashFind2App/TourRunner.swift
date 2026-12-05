@@ -2,24 +2,10 @@ import AppKit
 import SwiftUI
 import FlashFindCore
 
-/// 上手导览：**在真实搜索面板上**放一段示范动画，用户只负责点「下一步」。
-///
-/// 用户 2026-11-29 定案（原话）：
-/// 「可以出现一个鼠标自己输入音乐，用户只需要点击旁边显示的下一步；再有一个鼠标切换
-///   点击搜索位置，用户再点击下一步这样操作。如果任凭用户自己输入，就会出现不听指挥的
-///   随便输入，用户只需要看真机动画演示，手动点击下一步就可以了。」
-///
-/// 所以：
-/// * **动作全部由程序演**：一个假鼠标移到控件上、点一下，程序自己输入关键词/切位置/
-///   筛类型/选中/钉住/关闭；
-/// * **节奏由用户控制**：每演完一步停住，等用户点「下一步」；
-/// * 演示期间压暗层**吃掉所有鼠标事件**，用户点不到真实界面，也就没法乱输入；
-///   能点的只有解说卡上的「下一步 / 退出」。
 @MainActor
 final class TourRunner: ObservableObject {
     static let shared = TourRunner()
 
-    /// 这一步演完了没（演的过程中禁用「下一步」，免得拍到一半被跳过）。
     enum Phase: Equatable {
         case playing
         case waitingForNext
@@ -29,60 +15,103 @@ final class TourRunner: ObservableObject {
     @Published private(set) var step: TourScript.Step = .search
     @Published private(set) var phase: Phase = .playing
     @Published private(set) var running = false
-    /// 高亮矩形（屏幕坐标，原点左下）。
+    private var onEnd: (() -> Void)?
+
     @Published private(set) var highlight: CGRect?
-    /// 假鼠标位置（屏幕坐标）。
+
     @Published private(set) var cursorPoint: CGPoint = .zero
-    /// 点一下的涟漪：值变化即触发一次动画。
+
     @Published private(set) var clickToken = 0
     @Published private(set) var captionFrame: CGRect = .zero
 
     private weak var model: AppModel?
+
+    private var isolated = false
+
+    private var layout = TourRunner.tourLayout()
     private var dimPanel: NSPanel?
     private var cursorPanel: NSPanel?
     private var captionPanel: NSPanel?
     private var ticker: Timer?
     private var playTask: Task<Void, Never>?
 
+    private var startupTask: Task<Void, Never>?
+    private var finishTask: Task<Void, Never>?
+
+    private var runToken = TourRunToken()
+
+    private(set) var tourPinnedID: UUID?
+
     var stepNumber: Int { step.rawValue + 1 }
     var stepCount: Int { TourScript.stepCount }
     var canGoNext: Bool { phase == .waitingForNext }
 
-    // MARK: - 生命周期
+    var isIsolatedRunning: Bool { running && isolated }
 
-    func start(model: AppModel) {
+    func start(model: AppModel, isolated: Bool = false, onEnd: (() -> Void)? = nil) {
         guard !running else { return }
-        self.model = model
+        startupTask?.cancel(); startupTask = nil
+        finishTask?.cancel(); finishTask = nil
+        let token = runToken.begin()
+        self.onEnd = onEnd
+        self.model = isolated ? nil : model
+        self.isolated = isolated
+        layout = Self.tourLayout()
         running = true
         phase = .playing
         step = .search
         cursorPoint = CGPoint(x: (NSScreen.main?.frame.midX ?? 700) + 120,
                               y: (NSScreen.main?.frame.minY ?? 0) + 140)
-        model.enterTourDemo()
-        NotificationCenter.default.post(name: .showFlashFind2, object: nil)
+        if isolated {
+
+            TourDemoSurface.shared.show()
+        } else {
+            model.enterTourDemo()
+            NotificationCenter.default.post(name: .showFlashFind2, object: nil)
+        }
         showPanels()
         startTicker()
-        // 面板刚被叫出来，等它摆好位再演第一步。
-        Task { @MainActor in
+
+        startupTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(500))
+            guard let self, self.runToken.accepts(token), self.running else { return }
+
+            self.captionPanel?.makeKeyAndOrderFront(nil)
+            SearchWindowRegistry.shared.resignFieldFocus()
             self.play(step)
         }
     }
 
     func stop() {
+        let end = onEnd
+        onEnd = nil
+        startupTask?.cancel(); startupTask = nil
+        finishTask?.cancel(); finishTask = nil
+        runToken.invalidate()
         playTask?.cancel(); playTask = nil
         ticker?.invalidate(); ticker = nil
+        if let tourPinnedID {
+            PinnedResultsWindows.shared.setTourPresentation(false, id: tourPinnedID)
+            PinnedResultsWindows.shared.close(tourPinnedID)
+            self.tourPinnedID = nil
+        }
         dimPanel?.orderOut(nil); dimPanel = nil
         cursorPanel?.orderOut(nil); cursorPanel = nil
         captionPanel?.orderOut(nil); captionPanel = nil
         running = false
         phase = .finished
-        model?.exitTourDemo()
+        if isolated {
+
+            TourDemoSurface.shared.hide()
+        } else {
+            model?.exitTourDemo()
+        }
         model = nil
+        isolated = false
         highlight = nil
+        end?()
     }
 
-    /// 用户点「下一步」。
     func next() {
         guard running, phase == .waitingForNext else { return }
         guard let nextStep = TourScript.Step(rawValue: step.rawValue + 1) else { return finish() }
@@ -95,46 +124,75 @@ final class TourRunner: ObservableObject {
     private func finish() {
         phase = .finished
         refresh()
-        Task { @MainActor [weak self] in
+        let token = runToken.generation
+        finishTask?.cancel()
+        finishTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(1500))
-            self?.stop()
+            guard let self, self.runToken.accepts(token), self.running else { return }
+            self.stop()
         }
     }
-
-    // MARK: - 每一步的演出
 
     private func play(_ step: TourScript.Step) {
         playTask?.cancel()
         phase = .playing
         refresh()
         playTask = Task { @MainActor [weak self] in
-            guard let self, let model = self.model else { return }
-            // 1) 鼠标移到目标上
+            guard let self else { return }
+
             let target = self.cursorTarget(for: step)
             withAnimation(.easeInOut(duration: 0.55)) { self.cursorPoint = target }
             try? await Task.sleep(for: .milliseconds(620))
             guard !Task.isCancelled else { return }
-            // 2) 点一下（涟漪）
+
             self.clickToken += 1
             try? await Task.sleep(for: .milliseconds(160))
             guard !Task.isCancelled else { return }
-            // 3) 程序执行这一步要展示的动作
-            await self.perform(step, model: model)
+
+            await self.perform(step)
             guard !Task.isCancelled else { return }
             try? await Task.sleep(for: .milliseconds(320))
             guard !Task.isCancelled else { return }
+
+            self.captionPanel?.makeKeyAndOrderFront(nil)
+            SearchWindowRegistry.shared.resignFieldFocus()
             self.phase = .waitingForNext
         }
     }
 
-    private func perform(_ step: TourScript.Step, model: AppModel) async {
+    private func perform(_ step: TourScript.Step) async {
+        if isolated {
+
+            switch step {
+            case .search:
+                var typed = ""
+                for character in "音乐" {
+                    try? await Task.sleep(for: .milliseconds(260))
+                    typed.append(character)
+                    TourDemoSurface.shared.type(typed)
+                }
+            case .location:
+                TourDemoSurface.shared.selectMusicLocation()
+            case .fileType:
+                TourDemoSurface.shared.selectMusicType()
+            case .select:
+                TourDemoSurface.shared.selectFirstRow()
+            case .pin:
+                TourDemoSurface.shared.pin()
+            case .close:
+                TourDemoSurface.shared.closePinned()
+            }
+            return
+        }
+        guard let model else { return }
         switch step {
         case .search:
-            // 逐字打出来：用户看到的是"鼠标点进搜索框、字一个个出现"。
-            model.query = ""
+
+            model.tourDemoQuery = ""
             for character in "音乐" {
                 try? await Task.sleep(for: .milliseconds(260))
-                model.query.append(character)
+                model.tourDemoQuery.append(character)
+                model.changedQuery()
             }
         case .location:
             model.tourSelectMusicLocation()
@@ -144,28 +202,51 @@ final class TourRunner: ObservableObject {
             model.tourSelectFirstRow()
         case .pin:
             model.pinCurrentResults()
+            tourPinnedID = PinnedResultsWindows.shared.topMostID
+            if let tourPinnedID {
+                PinnedResultsWindows.shared.setTourPresentation(true, id: tourPinnedID)
+            }
         case .close:
             model.tourClosePinned()
         }
     }
 
-    /// 假鼠标该落在哪儿（屏幕坐标）。
-    ///
-    /// ★ 走 Core 的 `TourTargetRect.point(for:)`，**不要**用高亮块的中心：
-    ///   侧栏的高亮是整列、类型条是整条，中心会落在「影视库」和「照片」上，
-    ///   而这一步要演示的是「音乐库」和「音乐」（2026-11-30 报障）。
+    private static func tourLayout() -> TourLayout {
+
+        let musicSegment = SearchTypeBar.entries.firstIndex { $0.id == "type:music" } ?? 0
+        let musicLocation = TourDemo.locations.firstIndex { $0.id == "demo:music" } ?? 0
+        return TourLayout(
+            typeBarHeight: SearchModuleLayout.typeBarHeight,
+            sidebarWidth: SearchModuleLayout.sidebarWidth,
+            sidebarRowHeight: SearchModuleLayout.sidebarRowHeight,
+            sidebarRowSpacing: 2,
+            sidebarPadding: 8,
+            rowHeight: SearchLayout.rowHeight,
+            listPadding: SearchModuleLayout.resultsListPadding / 2,
+            pinSize: ResultsToolbarGeometry.pinButtonSize,
+            pinInset: ResultsToolbarGeometry.pinTrailingInset,
+            highlightPadding: 8,
+            typeSegmentCount: SearchTypeBar.entries.count,
+            musicSegmentIndex: musicSegment,
+            typeBarInset: SearchModuleLayout.fieldInset - 8,
+            typeSegmentSpacing: 4,
+            musicLocationRow: musicLocation,
+            fieldInsetForPinTrailing: SearchModuleLayout.fieldInset - 10
+        )
+    }
+
     private func cursorTarget(for step: TourScript.Step) -> CGPoint {
+        let surface = isolated ? TourDemoSurface.shared : nil
         guard let target = step.target,
               let point = TourTargetRect.point(for: target,
-                                               field: SearchWindowRegistry.shared.fieldFrame,
-                                               results: SearchWindowRegistry.shared.resultsFrame,
-                                               pinned: PinnedResultsWindows.shared.topMostFrame) else {
+                                               field: surface?.fieldFrame ?? SearchWindowRegistry.shared.fieldFrame,
+                                               results: surface?.resultsFrame ?? SearchWindowRegistry.shared.resultsFrame,
+                                               pinned: surface?.pinnedFrame ?? PinnedResultsWindows.shared.topMostFrame,
+                                               layout: layout) else {
             return CGPoint(x: (NSScreen.main?.frame.midX ?? 700), y: (NSScreen.main?.frame.midY ?? 450))
         }
         return point
     }
-
-    // MARK: - 观测
 
     private func startTicker() {
         guard ticker == nil else { return }
@@ -179,25 +260,24 @@ final class TourRunner: ObservableObject {
     private func refresh() {
         guard running else { return }
         let target = phase == .finished ? nil : step.target
+        let surface = isolated ? TourDemoSurface.shared : nil
         let rect = target.flatMap {
             TourTargetRect.highlight(for: $0,
-                                     field: SearchWindowRegistry.shared.fieldFrame,
-                                     results: SearchWindowRegistry.shared.resultsFrame,
-                                     pinned: PinnedResultsWindows.shared.topMostFrame)
+                                     field: surface?.fieldFrame ?? SearchWindowRegistry.shared.fieldFrame,
+                                     results: surface?.resultsFrame ?? SearchWindowRegistry.shared.resultsFrame,
+                                     pinned: surface?.pinnedFrame ?? PinnedResultsWindows.shared.topMostFrame,
+                                     layout: layout)
         }
         if rect != highlight { highlight = rect }
         placeCaptionPanel()
         if let captionPanel, captionFrame != captionPanel.frame { captionFrame = panelFrame(captionPanel) }
     }
 
-    /// 解说卡**跟着当前高亮走**（用户 2026-11-29：「提示最好是紧跟模拟鼠标的操作或者在其附近，
-    /// 这样都到了程序坞那里，点击移动会影响程序坞的软件」）。
-    ///
-    /// 优先放在高亮块正下方，下方放不下就放上方，最后夹进可见区（`visibleFrame` 已扣掉程序坞）。
     private func placeCaptionPanel() {
         guard let captionPanel else { return }
         let size = captionPanel.frame.size
-        let anchorRect = highlight ?? SearchWindowRegistry.shared.fieldFrame
+        let anchorRect = highlight ?? (isolated ? TourDemoSurface.shared.fieldFrame
+                                                : SearchWindowRegistry.shared.fieldFrame)
         let screen = anchorRect.flatMap { rect in
             NSScreen.screens.first { $0.frame.intersects(rect) }
         } ?? NSScreen.main
@@ -222,8 +302,6 @@ final class TourRunner: ObservableObject {
 
     private func panelFrame(_ panel: NSPanel) -> CGRect { panel.frame }
 
-    // MARK: - 三个窗：压暗（吃鼠标）、假鼠标、解说卡
-
     private func showPanels() {
         let screen = NSScreen.main ?? NSScreen.screens.first
         guard let screen else { return }
@@ -235,7 +313,7 @@ final class TourRunner: ObservableObject {
             dim.isOpaque = false
             dim.backgroundColor = .clear
             dim.hasShadow = false
-            dim.ignoresMouseEvents = false       // ★ 吃掉所有点击：用户不能乱输入
+            dim.ignoresMouseEvents = false
             dim.hidesOnDeactivate = false
             dim.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
             dim.isReleasedWhenClosed = false
@@ -254,7 +332,7 @@ final class TourRunner: ObservableObject {
             cursor.isOpaque = false
             cursor.backgroundColor = .clear
             cursor.hasShadow = false
-            cursor.ignoresMouseEvents = true     // 它只是画出来的鼠标
+            cursor.ignoresMouseEvents = true
             cursor.hidesOnDeactivate = false
             cursor.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
             cursor.isReleasedWhenClosed = false
@@ -288,15 +366,11 @@ final class TourRunner: ObservableObject {
     }
 }
 
-/// 导览用的面板：能收键盘（解说卡上的按钮要响应空格/回车），但不抢输入焦点。
 final class TourPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 }
 
-// MARK: - 视图
-
-/// 压暗 + 挖洞 + 描边 + 箭头。
 struct TourDimView: View {
     @ObservedObject var runner: TourRunner
     let screenFrame: CGRect
@@ -310,8 +384,7 @@ struct TourDimView: View {
                         .strokeBorder(Color.accentColor, lineWidth: 2.5)
                         .frame(width: rect.width, height: rect.height)
                         .position(x: rect.midX, y: rect.midY)
-                    // 箭头从解说卡**朝向高亮块的那一边**出发：卡在上面就从卡的下沿连到块的上沿，
-                    // 卡在下面则反之。否则箭头会横穿高亮块。 
+
                     let card = toView(runner.captionFrame, size: geo.size)
                     if card.midY < rect.midY {
                         arrow(from: CGPoint(x: card.midX, y: card.maxY),
@@ -367,7 +440,6 @@ struct TourDimView: View {
     }
 }
 
-/// 假鼠标：一个箭头 + 点一下的涟漪。
 struct TourCursorView: View {
     @ObservedObject var runner: TourRunner
     let screenFrame: CGRect
@@ -380,7 +452,7 @@ struct TourCursorView: View {
 
     var body: some View {
         ZStack {
-            // 点一下的涟漪
+
             Circle()
                 .stroke(Color.accentColor.opacity(0.55), lineWidth: 2)
                 .frame(width: ripple ? 46 : 8, height: ripple ? 46 : 8)
@@ -401,7 +473,6 @@ struct TourCursorView: View {
     }
 }
 
-/// 解说卡：进度 + 说明 + 下一步 / 退出。
 struct TourCaptionView: View {
     @ObservedObject var runner: TourRunner
 

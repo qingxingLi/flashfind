@@ -1,0 +1,19 @@
+name: 功能建议
+description: 希望增加或改进的能力
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 你遇到的具体场景
+      description: 说清"在什么情况下不方便"，比直接给方案更有用。
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 你希望它怎么做
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 你试过的替代办法

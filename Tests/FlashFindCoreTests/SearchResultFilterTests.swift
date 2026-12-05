@@ -1,11 +1,6 @@
 import XCTest
 @testable import FlashFindCore
 
-/// 「钉在桌面上之后还能改筛选」这条路上唯一的判定（`SearchResultFilter`）。
-///
-/// ★ 这些用例存在的理由：正常搜索时类型/位置是**下发给设备**的，客户端从不自己筛；
-///   钉住的窗口没有设备在手边，于是「筛得对不对」第一次成了客户端的事。
-///   任何一条错了的表现都很像「这功能坏了」：筛 pdf 冒出文件夹、选某个共享一行不剩。
 final class SearchResultFilterTests: XCTestCase {
 
     private func row(_ name: String,
@@ -26,8 +21,6 @@ final class SearchResultFilterTests: XCTestCase {
         SearchFileTypeCatalog.all.first { $0.id == "type:photo" }!
     }
 
-    // MARK: - 类型
-
     func testNoTypeFilterPassesEverything() {
         XCTAssertTrue(SearchResultFilter.matches(fileType: nil, name: "报告.pdf", kind: "file"))
         XCTAssertTrue(SearchResultFilter.matches(fileType: nil, name: "项目", kind: "directory"))
@@ -41,12 +34,8 @@ final class SearchResultFilterTests: XCTestCase {
     }
 
     func testTypeFilterDropsFolders() {
-        // ★ 文件夹没有扩展名。不显式排掉，选 pdf 时它们会照样留在列表里 ——
-        //   看起来像「筛选没生效」。
         XCTAssertFalse(SearchResultFilter.matches(fileType: pdf, name: "项目资料", kind: "directory"))
     }
-
-    // MARK: - 位置
 
     func testUnrestrictedLocationKeepsEverything() {
         XCTAssertTrue(SearchResultFilter.matches(location: .unrestricted, result: row("a.pdf")))
@@ -58,11 +47,6 @@ final class SearchResultFilterTests: XCTestCase {
         XCTAssertFalse(SearchResultFilter.matches(location: .local, result: row("a.pdf", sourceID: "src1")))
     }
 
-    /// ★★ 2026-10-30 报障的原样复原：**Spotlight 的结果带 `sourceID: "local_mac"`**，
-    ///   不是 nil。原来的 `.local` 判据写 `sourceID == nil`，于是「选此 Mac → 钉住」
-    ///   时整批被判成「不属于此 Mac」，题头 `0 / 59 项`、正文写「没有符合当前筛选的文件」。
-    ///
-    ///   这条用例在 bug 存在时必须红：修前 `matches(.local, local_mac 的行)` 是 `false`。
     func testLocalLocationAcceptsSpotlightAndAppRows() {
         XCTAssertTrue(SearchResultFilter.matches(location: .local,
                                                  result: row("a.pdf", sourceID: SearchSource.local.id)),
@@ -70,12 +54,10 @@ final class SearchResultFilterTests: XCTestCase {
         XCTAssertTrue(SearchResultFilter.matches(location: .local,
                                                  result: row("Xcode.app", sourceID: SearchSource.apps.id)),
                       "应用搜索同属 .local 一侧")
-        // 反面：NAS 的行不许被 .local 收进来。
         XCTAssertFalse(SearchResultFilter.matches(location: .local,
                                                   result: row("a.pdf", sourceID: "nas-fixture")))
     }
 
-    /// 判「本机来源」只有一处出处（`SearchSource.isLocalResultSource`），三种写法都要认。
     func testLocalSourcePredicateCoversAllThreeIdentifiers() {
         XCTAssertTrue(SearchSource.isLocalResultSource(nil))
         XCTAssertTrue(SearchSource.isLocalResultSource("local_mac"))
@@ -84,9 +66,6 @@ final class SearchResultFilterTests: XCTestCase {
         XCTAssertFalse(SearchSource.isLocalResultSource(""), "空串不是「没来源」，别让它冒充本机")
     }
 
-    /// ★ 同族的第二个洞：侧边栏「此 Mac → /」给的是 `.sourceRoot(sourceID: "local_mac", root: "/")`。
-    ///   按字符串比 id 时，`LocalFolderSearch` 的 nil 行一条都匹配不上 ——
-    ///   症状同样是「选了整根共享，一行都不剩」。
     func testLocalRootTargetAcceptsNilAndSpotlightRows() {
         let target = SearchTarget.sourceRoot(sourceID: SearchSource.local.id, root: "/")
         XCTAssertTrue(SearchResultFilter.matches(location: target,
@@ -99,9 +78,6 @@ final class SearchResultFilterTests: XCTestCase {
                        "NAS 的行不能因为「本机判据放宽」也被收进来")
     }
 
-    /// 端到端式的复原：一整批 Spotlight 行 + `.local` 快照 ⇒ 一条都不能少。
-    ///
-    /// 单独测 `matches` 只能证明判定对了；这条证明**钉住的窗口里不会再变成 0 行**。
     func testPinningALocalBatchKeepsEverySpotlightRow() {
         let spotlightRows = (0..<59).map {
             row("测试-\($0).log", sourceID: SearchSource.local.id, path: "/Users/x/Documents/测试-\($0).log")
@@ -117,14 +93,11 @@ final class SearchResultFilterTests: XCTestCase {
         let target = SearchTarget.sourceRoot(sourceID: "src1", root: "/Book")
         XCTAssertTrue(SearchResultFilter.matches(location: target, result: row("a.pdf", path: "/Book/a.pdf")))
         XCTAssertTrue(SearchResultFilter.matches(location: target, result: row("b", path: "/Book/子目录/b.pdf")))
-        // 别的来源：同一个路径也不能算。
         XCTAssertFalse(SearchResultFilter.matches(location: target, result: row("a.pdf", sourceID: "src2", path: "/Book/a.pdf")))
-        // 根之外。
         XCTAssertFalse(SearchResultFilter.matches(location: target, result: row("c", path: "/Other/c.pdf")))
     }
 
     func testSiblingRootIsNotMatched() {
-        // ★ 整段比较：`/示例共享` 不能吃掉 `/示例共享2` 里的东西。
         let target = SearchTarget.sourceRoot(sourceID: "src1", root: "/示例共享")
         XCTAssertFalse(SearchResultFilter.matches(location: target,
                                                   result: row("a.pdf", path: "/示例共享2/a.pdf")))
@@ -133,12 +106,9 @@ final class SearchResultFilterTests: XCTestCase {
     }
 
     func testWholeRootMatchesEverything() {
-        // ★★ 整根（"/"）：`"/".split("/")` 是两个空段，按前缀比较永远匹配不上，
-        //    症状是「钉住里选那个整根共享，一行都不剩」。
         let target = SearchTarget.sourceRoot(sourceID: "src1", root: "/")
         XCTAssertTrue(SearchResultFilter.matches(location: target, result: row("a.pdf", path: "/Book/a.pdf")))
         XCTAssertTrue(SearchResultFilter.matches(location: target, result: row("b", path: "/深一层/目录/b.pdf")))
-        // 来源仍然要对得上。
         XCTAssertFalse(SearchResultFilter.matches(location: target, result: row("a.pdf", sourceID: "src2", path: "/Book/a.pdf")))
     }
 
@@ -148,9 +118,6 @@ final class SearchResultFilterTests: XCTestCase {
     }
 
     func testLeadingSlashOnPathDoesNotMatter() {
-        // ★ 两类数据的口径本来就不一样：NAS 结果行的 `relativePath` 带前导 `/`，
-        //   本机与预览夹具不带。按字符串比较就得先统一口径，漏一处就是
-        //   「某类来源永远筛不出来」。
         let target = SearchTarget.sourceRoot(sourceID: "src1", root: "/团队文档")
         XCTAssertTrue(SearchResultFilter.matches(location: target,
                                                  result: row("a.pdf", path: "团队文档/a.pdf")))
@@ -159,9 +126,6 @@ final class SearchResultFilterTests: XCTestCase {
     }
 
     func testRawSourceIdentifierIsNormalizedBeforeComparing() {
-        // ★ 结果行里的 `sourceID` 是**来源 id**（`NASSourceProvider` 用它建的），
-        //   而位置限定里的是**协议 sourceID**（非法字符被换成 `-` 并加 `nas_` 前缀）。
-        //   不换算就永远对不上，表现是「某个共享下的结果一条都筛不出来」。
         let raw = "测试 来源"
         let protocolID = NASSourceConfig.protocolIdentifier(for: raw)
         XCTAssertNotEqual(raw, protocolID, "这条用例的前提就是两个 id 不一样")
@@ -169,8 +133,6 @@ final class SearchResultFilterTests: XCTestCase {
         XCTAssertTrue(SearchResultFilter.matches(location: target,
                                                  result: row("a.pdf", sourceID: raw, path: "/Book/a.pdf")))
     }
-
-    // MARK: - 一起筛
 
     func testRowsApplyBothFiltersAndKeepOrder() {
         let rows = [
@@ -192,7 +154,6 @@ final class SearchResultFilterTests: XCTestCase {
     }
 }
 
-/// 钉住的快照要能「记住限定 + 就地重筛」。
 final class PinnedResultsFilterTests: XCTestCase {
 
     private var pdf: SearchFileTypeCatalog.FileType {
@@ -215,7 +176,6 @@ final class PinnedResultsFilterTests: XCTestCase {
     }
 
     func testSnapshotCarriesTheFiltersItWasPinnedWith() {
-        // ★ 不记住的话窗口一开出来就是「全部 / 全部位置」，等于把用户刚做的筛选抹掉。
         let pinned = snapshot([row("a.pdf")], fileType: pdf, location: .sourceRoot(sourceID: "src1", root: "/Book"))
         XCTAssertEqual(pinned.fileType, pdf)
         XCTAssertEqual(pinned.location, .sourceRoot(sourceID: "src1", root: "/Book"))
@@ -237,11 +197,8 @@ final class PinnedResultsFilterTests: XCTestCase {
 
     func testCountTextKeepsTheTotalAsDenominator() {
         let pinned = snapshot([row("a.pdf"), row("b.docx")], total: 240)
-        // 不筛：2 / 240
         XCTAssertEqual(pinned.countText, "2 / 240 项")
-        // 筛完只剩 1 条，分母仍是 240：用户要看得出「筛掉了」，不是「本来就只有 1 条」。
         XCTAssertEqual(pinned.countText(matching: 1), "1 / 240 项")
-        // 没有截断时不留「/ 0」那种怪写法。
         XCTAssertEqual(snapshot([row("a.pdf")], total: 1).countText(matching: 1), "1 项")
     }
 
@@ -250,10 +207,8 @@ final class PinnedResultsFilterTests: XCTestCase {
         let full = pinned.windowHeight(rowCount: 10, rowHeight: 56)
         let one = pinned.windowHeight(rowCount: 1, rowHeight: 56)
         XCTAssertGreaterThan(full, one, "筛完只剩 1 行时窗口必须变矮，否则底下留一大片空玻璃")
-        // 超过上限不再长高（超出的部分滚动看）。
         XCTAssertEqual(pinned.windowHeight(rowCount: 40, rowHeight: 56), full,
                        "钉住窗口最多 pinnedMaximumRows 行，多出来的走滚动")
-        // 空结果也留一行的高度：否则筛到 0 条时窗口会塌成只剩题头，连「什么都没有」都写不下。
         XCTAssertGreaterThan(pinned.windowHeight(rowCount: 0, rowHeight: 56), one - 56)
     }
 }

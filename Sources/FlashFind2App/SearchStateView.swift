@@ -24,17 +24,15 @@ struct SearchStateView: View {
 
 struct SearchStatusBar: View {
     let message: String
-    /// 当前**显示**了几条（上限之内的那一批）。
     let count: Int
-    /// 本次搜索总共匹配多少条（去重后）。`<= count` 表示没被上限截断。
     var total: Int = 0
     let updating: Bool
     var warnings: [String] = []
-    /// 候选池里还有没显示的行（用户 2026-10-28：「对结果不满意，可以选择继续搜索」）。
     var canShowMore: Bool = false
-    /// 点「继续搜索」：再放一批（`SearchResultLimit.step` 条）。
     var showMore: (() -> Void)? = nil
     var configureSources: (() -> Void)? = nil
+    var remoteSearchPending = false
+    var searchRemote: (() -> Void)? = nil
     @State private var showWarnings = false
     private var truncated: Bool { total > count && count > 0 }
     var body: some View {
@@ -58,15 +56,14 @@ struct SearchStatusBar: View {
                         }.frame(width: 360).frame(maxHeight: 260)
                     }
             }
-            // ★ 被上限截断时写「200 / 1374 项」而不是只写 200：
-            //   只显示 200 会让用户以为目录里只有 200 个匹配，从而得出
-            //   「我的文件丢了」这个结论。全句在悬停里说完整。
+            if !updating, remoteSearchPending, let searchRemote {
+                Button(action: searchRemote) { Text(RemoteSearchPrompt.statusTitle) }
+                    .buttonStyle(.plain).foregroundStyle(.tint).fixedSize()
+                    .accessibilityIdentifier("search-remote-button")
+            }
             Text(updating ? "搜索中…" : (truncated ? "\(count) / \(total) 项" : "\(count) 项"))
                 .monospacedDigit().fixedSize()
                 .help(truncated ? (SearchResultLimit.caption(totalMatched: total, shown: count) ?? "") : "")
-            // ★ 上限不是死路：200 条只是**第一批**。
-            //   按钮只在「池子里还有」时出现，取完自动消失——
-            //   留着它会让人以为还能继续，点了却没反应。
             if canShowMore, let showMore {
                 Button(action: showMore) {
                     Text(SearchResultLimit.continueTitle)
@@ -86,14 +83,6 @@ struct SearchStatusBar: View {
     }
 }
 
-/// 打开/定位失败时的提示条。
-///
-/// 规划书要求这类失败必须说清「发生了什么、接下来怎么办」，
-/// 不允许只抛 `Open failed` / `Error -36` 这种技术文本。
-///
-/// NAS 文件打不开时，`failure.smbURL` 里带着可手动挂载的 smb:// 地址。
-/// 闪寻**不会**自己弹访达的连接窗口（公网域名场景下那是必败的打扰），
-/// 只有用户点这里这个按钮才弹。
 struct OpenFailureBanner: View {
     let failure: AppModel.OpenFailure
     let onRetry: () -> Void
@@ -106,8 +95,6 @@ struct OpenFailureBanner: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text("无法打开文件").ffFont(.bannerTitle)
                 Text(failure.message).ffFont(.stateDetail).foregroundStyle(.secondary)
-                    // 高度是固定的（见 SearchLayout.openFailureBannerHeight）：
-                    // 长句截断到两行，全文走悬停，不能让提示条自己长高把浮窗撑变形。
                     .lineLimit(2).fixedSize(horizontal: false, vertical: true).help(failure.message)
             }
             Spacer(minLength: 8)

@@ -8,19 +8,11 @@ public struct GlobalShortcutSpec: Codable, Equatable, Sendable {
     public static let option: UInt32 = 2048
     public static let control: UInt32 = 4096
 
-    // Cocoa `NSEvent.ModifierFlags` 的原始位。放在这里而不是录制那段代码里，
-    // 是为了让「按键事件 → 快捷键」这段映射**可被测试**：Core 测试会拿
-    // `NSEvent.ModifierFlags(...).rawValue` 真值来对照，Cocoa 哪天改了位定义，
-    // 那个测试立刻红，而不是等到用户按下组合键才发现存错了。
     public static let cocoaCommand: UInt = 1 << 20
     public static let cocoaOption: UInt = 1 << 19
     public static let cocoaControl: UInt = 1 << 18
     public static let cocoaShift: UInt = 1 << 17
 
-    /// Cocoa 修饰键原始位 → 本结构的 modifiers。
-    ///
-    /// 只取这四个键：其它位（如 CapsLock、Fn）不该进快捷键定义，
-    /// 否则同一个组合会因为大写锁定开着而存成两个不同的值。
     public static func modifiers(cocoaFlags: UInt) -> UInt32 {
         var out: UInt32 = 0
         if cocoaFlags & cocoaCommand != 0 { out |= command }

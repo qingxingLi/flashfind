@@ -1,10 +1,6 @@
 import XCTest
 @testable import FlashFindCore
 
-/// 搜索历史：只存查询词、移到最前、上限 20、大小写同一条。
-///
-/// 为什么值得单测：历史是**唯一**会被写进用户 defaults 且内容他自己也没看过的
-/// 东西。多存一条路径、少去一次重、上限算错，都不会报错，只会「越用越怪」。
 final class SearchHistoryTests: XCTestCase {
 
     func testStartsEmpty() {
@@ -22,7 +18,6 @@ final class SearchHistoryTests: XCTestCase {
         XCTAssertEqual(history.queries, ["报告", "发票"])
     }
 
-    /// 大小写不同视作同一条，但**保留最后一次的写法**（用户怎么打的就怎么记）。
     func testRecordingDeduplicatesCaseInsensitivelyKeepingLatestSpelling() {
         let history = SearchHistory().recording("pdf").recording("PDF")
         XCTAssertEqual(history.queries, ["PDF"])
@@ -56,7 +51,6 @@ final class SearchHistoryTests: XCTestCase {
         XCTAssertTrue(history.cleared().isEmpty)
     }
 
-    /// 读盘时也要规整：旧版本或手改过的 defaults 里可能有重复、空串、超长。
     func testLoadingSanitizesStoredValues() {
         let preferences = InMemoryClientPreferences(values: [
             SearchHistory.storageKey: [" 报告 ", "", "报告", "发票"]
@@ -70,8 +64,6 @@ final class SearchHistoryTests: XCTestCase {
         SearchHistory().recording("报告").recording("发票").save(to: preferences)
         XCTAssertEqual(SearchHistory.load(from: preferences).queries, ["发票", "报告"])
     }
-
-    // MARK: - 「也搜索文件内容」的默认值
 
     func testContentSearchDefaultsToOffAndDistinguishesUnsetFromFalse() {
         XCTAssertFalse(ContentSearchPreference.resolve(stored: nil), "没设过 = 关")

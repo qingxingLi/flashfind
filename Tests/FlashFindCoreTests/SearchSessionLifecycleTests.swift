@@ -1,32 +1,21 @@
 import XCTest
 @testable import FlashFindCore
 
-/// 第三批回归：统一 queryID（P1-01）与搜索状态机（P1-02）、自动重连（P1-03）。
-///
-/// 这里锁的是**搜索这件事本身的状态**，不是设备行为：
-/// 一次搜索必须能被一个 ID 从头串到尾，必须走完一条合法的状态轨迹，
-/// 并且「成功但设备上有遗留任务」必须被记成 orphaned 而不是 finished。
 @MainActor
 final class SearchSessionLifecycleTests: XCTestCase {
 
-    /// 可脚本化的 Bridge 桩。代次可变，用来模拟核心重启。
     private final class Bridge: MyNASBridgeTransport {
         var processGeneration: Int = 1
         var responses: [String: [String: Any]] = [:]
-        /// 命令 → 抛错（模拟传输层失败）。
         var failures: Set<String> = []
-        /// 在「已发出一批结果、终端响应还没回来」这个窗口里触发的钩子。
-        /// 用来模拟用户在这一刻取消（设备侧任务已建，正是最容易遗留的时刻）。
         var onBatch: (() -> Void)?
         private(set) var calls: [String] = []
-        /// 清空调用记录，便于只断言「某一段」的命令序列。
         func resetCalls() { calls.removeAll() }
 
         func request(_ command: String, sourceID: String, queryID: String,
                      fields: [String: Any], event: (([String: Any]) -> Void)?) async throws -> [String: Any] {
             calls.append(command)
             if failures.contains(command) { throw FlashFindError.message("\(command) 失败（注入）") }
-            // 搜索：先发一批结果，再返回终端响应。
             if command == "search" {
                 event?(["event": "batch", "queryID": queryID, "sourceID": sourceID, "files": [[:]]])
                 onBatch?()
@@ -57,9 +46,7 @@ final class SearchSessionLifecycleTests: XCTestCase {
         return subject
     }
 
-    // MARK: - P1-02 状态机本身
 
-    /// 一次正常搜索必须走完一整条合法轨迹，且**没有任何一条非法转移**。
     func testHealthySearchLeavesACompleteTrail() async throws {
         let bridge = Bridge()
         let subject = try await readyProvider(bridge)
@@ -72,10 +59,6 @@ final class SearchSessionLifecycleTests: XCTestCase {
                       "不允许出现非法转移：\(subject.lastSessionRejected)")
     }
 
-    /// 终结态之后不得再回到进行中。
-    ///
-    /// 这条锁的是「已结束的搜索又收到一批结果」——它在旧的 Bool 组合里
-    /// 根本无法表达，只会表现为结果莫名其妙多出来一批。
     func testTerminalStateCannotBeRevived() {
         let machine = SearchSessionMachine(session: SearchSession(queryID: UUID(), sourceID: "s"))
         XCTAssertTrue(machine.transition(to: .starting))
@@ -85,10 +68,6 @@ final class SearchSessionLifecycleTests: XCTestCase {
         XCTAssertEqual(machine.state, .finished, "被拒的转移不得改变状态")
     }
 
-    /// 结果全部拿到了，但设备上的任务没清掉 ⇒ 必须记 orphaned。
-    ///
-    /// 记成 finished 就等于宣布「这次很成功」，而实际上设备侧多了一个
-    /// 可能永远清不掉的任务——累积起来就是「File Station 正常、闪寻搜不到」。
     func testCleanupPendingIsOrphanedNotFinished() async throws {
         let bridge = Bridge()
         let subject = try await readyProvider(bridge)
@@ -101,8 +80,6 @@ final class SearchSessionLifecycleTests: XCTestCase {
                        "cleanup 没成功就不能记 finished：轨迹=\(subject.lastSessionTrail)")
     }
 
-    /// 传输层在设备任务已建之后炸掉 ⇒ orphaned，而不是 failed。
-    /// 两者的处置完全不同：前者要去看设备上的遗留任务，后者是登录/参数问题。
     func testTransportFailureAfterBatchesIsOrphaned() async throws {
         let bridge = Bridge()
         let subject = try await readyProvider(bridge)
@@ -114,10 +91,6 @@ final class SearchSessionLifecycleTests: XCTestCase {
                        "任务已建就崩 ⇒ 记 orphaned：轨迹=\(subject.lastSessionTrail)")
     }
 
-    /// 在「任务已建、终端响应还没回来」时取消 ⇒ 记 orphaned。
-    ///
-    /// 这是最容易遗留设备任务的时刻；记成 finished 就会宣称一次
-    /// 「干干净净的结束」，而实际上没人知道设备上那个任务后来怎么样了。
     func testCancelledSearchIsRecordedAsOrphaned() async throws {
         let bridge = Bridge()
         let subject = try await readyProvider(bridge)
@@ -128,18 +101,11 @@ final class SearchSessionLifecycleTests: XCTestCase {
 
         XCTAssertEqual(subject.lastSessionTrail.last, "orphaned",
                        "任务已建时取消 ⇒ 记 orphaned：轨迹=\(subject.lastSessionTrail)")
-        // cancel 是 fire-and-forget 的 Task（不能让取消动作阻塞调用方），
-        // 所以要等它真正落地再断言，否则测的是「还没轮到它跑」。
         try await Task.sleep(nanoseconds: 200_000_000)
         XCTAssertTrue(bridge.calls.contains("cancel"), "取消必须真的发到设备侧：\(bridge.calls)")
     }
 
-    // MARK: - P1-01 统一 queryID
 
-    /// 同一个 queryID 必须贯穿 AppModel → Coordinator → Provider → 事件。
-    ///
-    /// 旧行为：Coordinator 自己另造一个 UUID，于是界面手里的 ID 与事件里的
-    /// ID 是两个东西，取消与旧结果迟到时无法判断「这是哪一次搜索」。
     func testQueryIDIsPassedThroughEndToEnd() async throws {
         let bridge = Bridge()
         let subject = try await readyProvider(bridge)
@@ -148,7 +114,6 @@ final class SearchSessionLifecycleTests: XCTestCase {
         var seen: [UUID] = []
 
         coordinator.search("报告", sources: nil, queryID: mine) { event in seen.append(event.queryID) }
-        // 等防抖窗口过（search 不走防抖，但事件回调是异步的）。
         try await Task.sleep(nanoseconds: 200_000_000)
 
         XCTAssertTrue(coordinator.queryID == mine, "Coordinator 必须沿用调用方给的 queryID")
@@ -156,9 +121,7 @@ final class SearchSessionLifecycleTests: XCTestCase {
                       "事件里的 queryID 必须就是调用方那个：\(seen.map(\.uuidString))")
     }
 
-    // MARK: - P1-03 自动重连
 
-    /// 核心重启后能自己恢复 ⇒ 用户不需要手动重连，搜索照常出结果。
     func testCoreRestartRecoversAutomatically() async throws {
         let bridge = Bridge()
         let subject = try await readyProvider(bridge)
@@ -169,7 +132,7 @@ final class SearchSessionLifecycleTests: XCTestCase {
             try? await provider.login(account: "nasuser", password: "p")
             return (try? await provider.selectScopes([self.scope])) ?? false
         }
-        bridge.processGeneration = 2 // 核心重启
+        bridge.processGeneration = 2
 
         var states: [ProviderSearchState] = []
         await subject.search("报告", queryID: UUID()) { states.append($0.state) }
@@ -180,7 +143,6 @@ final class SearchSessionLifecycleTests: XCTestCase {
         XCTAssertFalse(subject.needsReconnectAfterCoreRestart, "代次应已同步到新核心")
     }
 
-    /// 没有注入重连钩子时，行为退回「如实报需要重新连接」——不能假装连着。
     func testWithoutHookItStillReportsNeedToReconnect() async throws {
         let bridge = Bridge()
         let subject = try await readyProvider(bridge)
@@ -195,8 +157,6 @@ final class SearchSessionLifecycleTests: XCTestCase {
         XCTAssertTrue(messages.first?.contains("重新连接") == true, "要说清该做什么：\(messages)")
     }
 
-    /// 恢复不了时不许每次搜索都重试一轮登录——
-    /// 设备可能正在退化窗口里，反复撞只会把它推得更深。
     func testFailedRecoveryIsNotRetriedOnEverySearch() async throws {
         let bridge = Bridge()
         let subject = try await readyProvider(bridge)
@@ -212,7 +172,6 @@ final class SearchSessionLifecycleTests: XCTestCase {
                        "冷却窗口内不该反复重试登录（会把设备推进更深的退化窗口）：实际 \(attempts) 次")
     }
 
-    /// 自动重放的顺序必须是 discover → login → 重新绑定范围，三步缺一不可。
     func testAutoReconnectReplaysTheFullHandshake() async throws {
         let bridge = Bridge()
         let subject = try await readyProvider(bridge)
@@ -232,7 +191,6 @@ final class SearchSessionLifecycleTests: XCTestCase {
         XCTAssertTrue(subject.ready, "三步走完才谈得上恢复")
     }
 
-    /// 没有可用凭据时**不许**拿空密码去撞设备（会触发设备的防暴力破解）。
     func testEmptyCredentialSkipsReconnect() async throws {
         let bridge = Bridge()
         let subject = try await readyProvider(bridge)

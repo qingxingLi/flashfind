@@ -1,33 +1,39 @@
 import Foundation
 import FlashFindCore
 
-/// 一次「可能弹系统钥匙串授权框」的读，从发起到返回的时间窗。
-///
-/// 判据在 Core（`SystemPromptFocusPolicy`），这里只记两件事：框是不是还没回来、
-/// 以及回来多久了。`SearchPanelController` 在 mouseDown 那一刻把结论拍进快照，
-/// 异步判定不许再读一次「现在」——否则宽限期会被读没，界面照样消失。
 @MainActor
 final class SystemPromptGuard {
     @MainActor static let shared = SystemPromptGuard()
 
-    private var inFlight = false
+    /// 嵌套计数，避免多处钥匙串交互/保存互相踩掉宽限窗。
+    private var depth = 0
     private var endedAt: Date?
 
     var blocksDismissal: Bool {
         SystemPromptFocusPolicy.blocksDismissal(
-            promptInFlight: inFlight,
+            promptInFlight: depth > 0,
             secondsSincePromptEnded: endedAt.map { Date().timeIntervalSince($0) })
     }
 
-    /// 包住一次同步读。`defer` 保证用户点「拒绝」、授权超时等所有出口都收口，
-    /// 不会把 `inFlight` 永远留在 true、让浮窗此后再也点不收。
-    func around<T>(_ body: () -> T) -> T {
-        inFlight = true
+    func begin() {
+        depth += 1
         endedAt = nil
-        defer {
-            inFlight = false
-            endedAt = Date()
-        }
+    }
+
+    func end() {
+        guard depth > 0 else { return }
+        depth -= 1
+        if depth == 0 { endedAt = Date() }
+    }
+
+    /// 外部系统弹窗（如本地网络授权）每次点击都续期宽限窗。
+    func noteExternalPrompt() {
+        endedAt = Date()
+    }
+
+    func around<T>(_ body: () -> T) -> T {
+        begin()
+        defer { end() }
         return body()
     }
 }
