@@ -7,18 +7,19 @@ public struct SearchCompletionTracker {
 
     public init(requested: Set<String>) { self.requested = requested }
 
-    /// 本次实际会派发给 Provider 的来源集合。
-    /// 打字阶段（includeRemote == false）NAS 不会发请求，就不能算进"还在搜"的等待集合。
     public static func dispatchedSources(
         planned: Set<String>,
         remoteSourceIDs: Set<String>,
         includeLocal: Bool,
         includeRemote: Bool,
+        queryAcceptedForNAS: Bool = true,
         remoteSearchesWhileTyping: Bool = SearchCoordinator.remoteSearchesWhileTyping
     ) -> Set<String> {
         var result = planned
         if !includeLocal { result.formIntersection(remoteSourceIDs) }
-        if !(includeRemote || remoteSearchesWhileTyping) { result.subtract(remoteSourceIDs) }
+        if !(includeRemote || remoteSearchesWhileTyping) || !queryAcceptedForNAS {
+            result.subtract(remoteSourceIDs)
+        }
         return result
     }
 

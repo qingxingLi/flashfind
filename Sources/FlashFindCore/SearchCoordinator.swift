@@ -11,10 +11,10 @@ import Foundation
     private var localTask: Task<Void,Never>?
     private var remoteTask: Task<Void,Never>?
 
-    public nonisolated static let remoteSearchesWhileTyping = false
+    public nonisolated static let remoteSearchesWhileTyping = true
 
-    /// 打字阶段的本机防抖；回车（includeRemote）分支不防抖，保证即时性。
     public var localDebounceNanoseconds: UInt64 = 120_000_000
+    public var remoteDebounceNanoseconds: UInt64 = 350_000_000
 
     public init(providers: [any SearchProvider]) {
         self.providers = providers
@@ -70,7 +70,9 @@ import Foundation
         guard includeRemote || Self.remoteSearchesWhileTyping else { return id }
         if !remote.isEmpty {
             remoteTask = run(remoteProviders(sources: sources),
-                             text: text, rootLimit: rootLimit, emit: emit, id: id)
+                             text: text, rootLimit: rootLimit,
+                             debounce: includeRemote ? 0 : remoteDebounceNanoseconds,
+                             emit: emit, id: id)
         }
         return id
     }

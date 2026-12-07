@@ -98,16 +98,16 @@ extension AppModel {
     }
 
     func submitFromField() {
-        if remoteSearchPending {
-            changedQuery(remote: true,
-                         keepLocalResults: RemoteSearchPrompt.shouldKeepLocalResults(
-                            localResultsCurrent: canUseDisplayedResults, isSearching: searching))
+        if selected == nil && searching {
+            changedQuery(remote: true, keepLocalResults: false)
             return
         }
         openSelectedResult()
     }
 
     func changedQuery(remote: Bool = false, keepLocalResults: Bool = false) {
+        let immediate = remote || nextQueryChangeIsImmediate
+        nextQueryChangeIsImmediate = false
         dismissSearchHints()
         searchTask?.cancel(); spotlight?.cancel(); let id = UUID(); queryID = id
         resultsAreCurrent = false; displayedRevision = nil; searchFailure = nil; searchWarnings = []
@@ -157,10 +157,12 @@ extension AppModel {
         let rootLimit = plan.rootLimit
         let requestedAll = plan.sourceIDs
         let nasIDs = Set(nativeProviders.values.filter { $0.source.type == .nas }.map(\.source.id))
-        remoteSearchPending = !remote && !requestedAll.isDisjoint(with: nasIDs) && NASQueryPolicy.accepted(searchText)
+        remoteSearchPending = !immediate && !requestedAll.isDisjoint(with: nasIDs)
+            && NASQueryPolicy.accepted(searchText) && !SearchCoordinator.remoteSearchesWhileTyping
         let requested = SearchCompletionTracker.dispatchedSources(
             planned: requestedAll, remoteSourceIDs: nasIDs,
-            includeLocal: !keepLocalResults, includeRemote: remote)
+            includeLocal: !keepLocalResults, includeRemote: immediate,
+            queryAcceptedForNAS: NASQueryPolicy.accepted(searchText))
         var completion = SearchCompletionTracker(requested: requested)
         searchTask=Task { [weak self] in
             guard let self else { return }
@@ -170,7 +172,7 @@ extension AppModel {
             // 立即标记为已呈现并返回，封死 pending 永久为 true 的假转圈。
             if requested.isEmpty { publishCurrent(text, searchScope, revision); return }
             providerCoordinator?.searchDebounced(searchText,sources:requested,rootLimit:rootLimit,
-                                                 includeRemote: remote,includeLocal: !keepLocalResults,
+                                                 includeRemote: immediate,includeLocal: !keepLocalResults,
                                                  queryID:id) { [weak self] event in
                 guard let self,self.queryID==id,self.contextRevision==revision else { return }
                 self.recordProviderEvent(event)
@@ -335,9 +337,12 @@ extension AppModel {
 
     func applySearchHistory(_ text: String) {
         guard historyWritable else { return }
-        let same = query == text
-        query = text
-        if same { changedQuery(remote: true) }
+        if query == text {
+            changedQuery(remote: true)
+        } else {
+            nextQueryChangeIsImmediate = true
+            query = text
+        }
         NotificationCenter.default.post(name: .focusFlashFindField, object: nil)
     }
 

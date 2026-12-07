@@ -325,7 +325,7 @@ struct SearchResultsModule: View {
         case .clearFileType: model.tokenBar.clear(.fileType)
         case .widenLocation: model.tokenBar.clear(.location)
         }
-        model.changedQuery()
+        model.changedQuery(remote: true)
     }
 
     private var searchIsEnabled: Bool {

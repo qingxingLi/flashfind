@@ -99,6 +99,7 @@ final class AppModel: ObservableObject {
     var networkWasSatisfied: Bool?
     var lastRecoveryReplayAt: Date?
 
+    var nextQueryChangeIsImmediate = false
     var searchPanelVisibilityBeforeSystemPrompt: (() -> SystemPromptFocusPolicy.VisibilityBeforePrompt)?
     var onSystemPromptFinished: ((SystemPromptFocusPolicy.VisibilityBeforePrompt) -> Void)?
 

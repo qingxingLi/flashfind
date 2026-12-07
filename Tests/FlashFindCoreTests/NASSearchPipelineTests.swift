@@ -100,26 +100,30 @@ final class NASSearchPipelineTests:XCTestCase {
         XCTAssertEqual(new.map(\.queryID),[second]);XCTAssertTrue(p.cancelled.contains(first));XCTAssertNotEqual(first,second)
     }
 
-    @MainActor func testTypingSearchesLocalOnlyAndRemoteWaitsForExplicitSearch() async {
+    @MainActor func testTypingSearchesLocalFirstThenRemoteAfterDebounce() async {
         let local=ScriptProvider(.local),nas=ScriptProvider(nasFixtureSource)
         let c=SearchCoordinator(providers:[local,nas])
+        c.localDebounceNanoseconds=30_000_000
+        c.remoteDebounceNanoseconds=60_000_000
         var events=[ProviderEvent]()
 
         c.searchDebounced("o", rootLimit: nil, includeRemote: false, queryID: UUID()) { events.append($0) }
         c.searchDebounced("od", rootLimit: nil, includeRemote: false, queryID: UUID()) { events.append($0) }
         c.searchDebounced("odoo", rootLimit: nil, includeRemote: false, queryID: UUID()) { events.append($0) }
-        try? await Task.sleep(nanoseconds:200_000_000)
-        XCTAssertFalse(events.filter { $0.sourceID=="local_mac" }.isEmpty, "本机每次输入都要立即出结果")
-        XCTAssertEqual(events.filter { $0.sourceID==nasFixtureSource.id }.count, 0,
-                       "★ 打字阶段一个远端请求都不许发（这就是 plan B）")
-        XCTAssertEqual(nas.cancelled.count, 0, "没发出去的查询不该有取消记录")
-
-        let startedAt = DispatchTime.now().uptimeNanoseconds
-        c.searchDebounced("odoo", rootLimit: nil, includeRemote: true, queryID: UUID()) { events.append($0) }
+        await waitUntil(0.6) { !events.filter { $0.sourceID=="local_mac" }.isEmpty }
         await waitUntil(0.6) { !events.filter { $0.sourceID==nasFixtureSource.id }.isEmpty }
+        XCTAssertEqual(events.filter { $0.sourceID==nasFixtureSource.id }.count, 1,
+                       "连打只发最后一次远端")
+        let startedAt = DispatchTime.now().uptimeNanoseconds
+        c.searchDebounced("odoo2", rootLimit: nil, includeRemote: true, queryID: UUID()) { events.append($0) }
+        await waitUntil(0.6) { events.filter { $0.sourceID==nasFixtureSource.id }.count >= 2 }
         let elapsed = Double(DispatchTime.now().uptimeNanoseconds - startedAt) / 1_000_000
-        XCTAssertEqual(events.filter { $0.sourceID==nasFixtureSource.id }.count, 1)
         XCTAssertLessThan(elapsed, 400, "回车必须立即出结果：不许再有 600ms 防抖")
+    }
+
+    @MainActor func testRemoteDebounceDefaultsTo350ms() {
+        let c = SearchCoordinator(providers: [])
+        XCTAssertEqual(c.remoteDebounceNanoseconds, 350_000_000)
     }
 
     @MainActor func testRemoteOnlySearchSkipsTheLocalProvider() async {

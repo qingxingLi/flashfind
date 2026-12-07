@@ -7,9 +7,23 @@ final class SearchCompletionTrackerDispatchTests: XCTestCase {
     private let planned: Set<String> = ["local_mac", "local_apps", "nas-1"]
     private let nasIDs: Set<String> = ["nas-1"]
 
-    func testTypingDropsUnrequestedNASButKeepsLocal() {
+    func testTypingKeepsNASWhenAutoSearchEnabled() {
         let got = SearchCompletionTracker.dispatchedSources(
             planned: planned, remoteSourceIDs: nasIDs, includeLocal: true, includeRemote: false)
+        XCTAssertEqual(got, planned)
+    }
+
+    func testTypingDropsNASWhenAutoSearchDisabled() {
+        let got = SearchCompletionTracker.dispatchedSources(
+            planned: planned, remoteSourceIDs: nasIDs, includeLocal: true, includeRemote: false,
+            remoteSearchesWhileTyping: false)
+        XCTAssertEqual(got, ["local_mac", "local_apps"])
+    }
+
+    func testOneCharacterDropsNAS() {
+        let got = SearchCompletionTracker.dispatchedSources(
+            planned: planned, remoteSourceIDs: nasIDs, includeLocal: true, includeRemote: false,
+            queryAcceptedForNAS: false)
         XCTAssertEqual(got, ["local_mac", "local_apps"])
     }
 
@@ -23,12 +37,6 @@ final class SearchCompletionTrackerDispatchTests: XCTestCase {
         let got = SearchCompletionTracker.dispatchedSources(
             planned: planned, remoteSourceIDs: nasIDs, includeLocal: false, includeRemote: true)
         XCTAssertEqual(got, ["nas-1"])
-    }
-
-    func testNASSupplementWithoutRemoteIsEmpty() {
-        let got = SearchCompletionTracker.dispatchedSources(
-            planned: planned, remoteSourceIDs: nasIDs, includeLocal: false, includeRemote: false)
-        XCTAssertTrue(got.isEmpty)
     }
 
     func testEmptyPlannedStaysEmpty() {
@@ -207,10 +215,16 @@ final class FirstUseFixAppWiringTests: XCTestCase {
                       "无派发来源时必须立即提交并返回，封死假转圈")
         XCTAssertTrue(code.contains("NASQueryPolicy.accepted(searchText)"),
                       "remoteSearchPending 必须校验搜索词达到 NAS 最小长度")
-        XCTAssertTrue(code.contains("RemoteSearchPrompt.shouldKeepLocalResults("),
-                      "回车补搜NAS必须按本机结果是否就绪决定 keepLocalResults")
+        XCTAssertTrue(code.contains("!SearchCoordinator.remoteSearchesWhileTyping"),
+                      "打字自动搜 NAS 后不再弹「按 Return 搜 NAS」提示")
+        XCTAssertTrue(code.contains("queryAcceptedForNAS: NASQueryPolicy.accepted(searchText)"),
+                      "1 字符不派发 NAS")
+        XCTAssertTrue(code.contains("changedQuery(remote: true, keepLocalResults: false)"),
+                      "回车零防抖立刻搜本机 + NAS")
         XCTAssertTrue(code.contains("@Published var remoteSearchPending"),
                       "remoteSearchPending 必须可驱动界面刷新")
+        XCTAssertTrue(code.contains("let immediate = remote || nextQueryChangeIsImmediate"),
+                      "历史项改成非防抖搜索时不能被 SwiftUI onChange 二次触发取消")
 
         let module = try resultsModuleCode()
         let showCount = module.components(separatedBy: "RemoteSearchPrompt.shouldShow(").count - 1
@@ -228,5 +242,7 @@ final class FirstUseFixAppWiringTests: XCTestCase {
                           "搜索中分支必须排在 NAS 提示之前，避免打字首帧闪现提示")
         XCTAssertTrue(module.contains("tokenBar.searchText(keyword:"),
                       "isBelowNASMinimum 必须与 AppModel 同源校验 searchText")
+        XCTAssertTrue(module.contains("model.changedQuery(remote: true)"),
+                      "点换回全部位置 / 不限类型要立刻全量重搜")
     }
 }
